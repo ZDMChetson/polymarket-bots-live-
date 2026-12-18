@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#07080c">
+  <title>Paper Floor · Live Polymarket Bots</title>
+  <meta name="description" content="Live action floor for Willy, Walker, Rosito, and Neo — paper-trading Polymarket BTC and XRP up/down bots, with a real-time Coinbase chart.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2307080c'/%3E%3Ccircle cx='10' cy='12' r='3' fill='%233ecbff'/%3E%3Ccircle cx='22' cy='12' r='3' fill='%23ffb020'/%3E%3Ccircle cx='10' cy='22' r='3' fill='%23ff4f9a'/%3E%3Ccircle cx='22' cy='22' r='3' fill='%23c6f54e'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body>
+  <div class="app">
+    <header class="hud">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <div>
+          <h1>Paper Floor</h1>
+          <p>Willy · Walker · Rosito · Neo</p>
+        </div>
+      </div>
+      <div class="conns" aria-label="Live connections">
+        <span class="pill" id="pillMkt" data-state="connecting" role="status"><i></i><b>Coinbase</b><em>connecting</em></span>
+        <span class="pill" id="pillFeed" data-state="connecting" role="status"><i></i><b>Bot feed</b><em>connecting</em></span>
+      </div>
+      <div class="stats" id="stats"></div>
+    </header>
+
+    <div class="stage">
+      <section class="panel chart-panel" aria-labelledby="chart-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="chart-title">Market</h2>
+            <p id="chart-sub">Coinbase · 1 minute</p>
+          </div>
+          <div class="toolbar">
+            <div class="seg" role="group" aria-label="Chart asset">
+              <button type="button" id="btnBTC" aria-pressed="true"><span>BTC-USD</span><em>—</em></button>
+              <button type="button" id="btnXRP" aria-pressed="false"><span>XRP-USD</span><em>—</em></button>
+            </div>
+            <div class="quote" id="quote">
+              <b id="quotePx">—</b>
+              <span id="quoteMeta">live print</span>
+            </div>
+            <button type="button" class="mini" id="miniSwitch" aria-label="Show the other asset">
+              <canvas id="mini" width="112" height="42"></canvas>
+              <span><b id="miniLabel">XRP</b><i id="miniPx">—</i></span>
+            </button>
+          </div>
+        </div>
+        <div class="chart-stage" id="chartStage">
+          <canvas id="chart" aria-label="Live price chart with Price to Beat lines"></canvas>
+          <div id="crossFlash" class="cross-flash" hidden></div>
+        </div>
+        <div id="refLegend" class="ref-legend"></div>
+      </section>
+
+      <section class="panel floor-panel" aria-labelledby="floor-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="floor-title">Action Floor</h2>
+            <p>Posture updates with each bot tick</p>
+          </div>
+        </div>
+        <div id="lanes" class="lanes"></div>
+      </section>
+    </div>
+
+    <section class="roster" aria-labelledby="cards-title">
+      <h2 id="cards-title" class="section-label">Windows</h2>
+      <div id="cards" class="cards"></div>
+    </section>
+
+    <section class="panel tape-panel" aria-labelledby="tape-title">
+      <div class="panel-head tape-head">
+        <h2 id="tape-title">Recent trades</h2>
+        <p>Closed paper fills</p>
+      </div>
+      <div class="tape-viewport" id="tapeViewport">
+        <div id="tapeTrack" class="tape-track"></div>
+      </div>
+      <div id="tapeAnnouncer" class="sr-only" aria-live="polite"></div>
+    </section>
+
+    <footer class="fineprint">
+      Paper trading only — nothing here sends orders. Spot prices stream from Coinbase public market data. Bot state is the published paper ledger.
+    </footer>
+  </div>
+  <noscript><p class="noscript">This floor needs JavaScript to stream Coinbase prices and the bot ledger.</p></noscript>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
