@@ -9,7 +9,7 @@ Live action view of four Polymarket **paper-trading** bots, hosted as a static s
 | Rosito | `pm-xrp-5m` | XRP 5-minute Up/Down |
 | Neo | `pm-xrp-15m` | XRP 15-minute Up/Down |
 
-The page polls bot state. In the browser it also reads public `polymarket.us` market data, with no login:
+The page reads bot state from a live Nostr feed and falls back to `state.json` when that stream is quiet. In the browser it also reads public `polymarket.us` market data, with no login:
 
 - **Round clock and Price to Beat** from `GetEventBySlug`, using the current UTC 5-minute or 15-minute window (`btc-updown-5m`, `btc-updown-15m`, `xrp-updown-5m`, `xrp-updown-15m`). The countdown is `windowEnd − now` and rolls to the next slug as soon as the boundary crosses.
 - **Current price and the living chart** from `GetAssetPriceHistory` (1-second CF Benchmarks BRTI and XRPUSD_RTI). The chart loads the last 15 minutes, then appends new ticks about every 1.5 seconds.
@@ -28,11 +28,20 @@ Open `http://127.0.0.1:4173/`.
 
 ## Bot feed
 
-Every 4 seconds the page loads, in order:
+The floor subscribes to the signed Nostr feed the publisher streams about every 4 seconds:
 
-1. `?feed=<url>` when that query param is present
+- Relays: `wss://relay.primal.net` and `wss://nos.lol`
+- Kind `30078`, author `8fb3f323c0e7165f35d3b037e3d54b74a8f50964c6666a9b5dd417993a2fc025`, d-tag `pm-paper-floor-live-state`
+
+Event content uses the same shape as `state.json`. A snapshot is applied only when its `updated_epoch` is newer than the one already on screen, so a slower relay or a cached GitHub response cannot roll the floor backward. A relay that closes or errors reconnects after 3 seconds.
+
+GitHub stays the automatic fallback. On load the page still fetches `live-data/state.json` so the floor can paint before the first relay event. The same fetch repeats every 4 seconds, and it is skipped while a relay event has arrived in the last 20 seconds.
+
+1. `?feed=<url>` when that query param is present (the Nostr sockets stay off)
 2. `https://raw.githubusercontent.com/ZDMChetson/polymarket-bots-live-/live-data/state.json`
 3. `./data/state.json` if the live branch is missing or fails
+
+The feed pill ticks from `updated_epoch`: `live · 4s` while the relay state is under 20 seconds old, and a lag or GitHub label when the state is older or the relay is down.
 
 Publish the live ledger on a branch named `live-data`, with the file at the branch root as `state.json` (not `data/state.json`). The snapshot in `data/state.json` keeps the floor readable before that branch exists.
 
