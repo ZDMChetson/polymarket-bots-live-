@@ -2,8 +2,16 @@
 
 const REMOTE_FEED = 'https://raw.githubusercontent.com/ZDMChetson/polymarket-bots-live-/live-data/state.json';
 const LOCAL_FEED = './data/state.json';
+const PM_EVENT = 'https://web.polymarket.us/gateway.events.v1.EventsService/GetEventBySlug';
+const PM_HISTORY = 'https://web.polymarket.us/gateway.asset_prices.v1.AssetPricesService/GetAssetPriceHistory';
 const PRODUCTS = ['BTC-USD', 'XRP-USD'];
 const ORDER = ['pm-btc-5m', 'pm-btc-15m', 'pm-xrp-5m', 'pm-xrp-15m'];
+const ROUND_SPECS = {
+  'pm-btc-5m': { asset: 'BTC', interval: 300, prefix: 'btc-updown-5m' },
+  'pm-btc-15m': { asset: 'BTC', interval: 900, prefix: 'btc-updown-15m' },
+  'pm-xrp-5m': { asset: 'XRP', interval: 300, prefix: 'xrp-updown-5m' },
+  'pm-xrp-15m': { asset: 'XRP', interval: 900, prefix: 'xrp-updown-15m' }
+};
 const BOTS = {
   'pm-btc-5m': { id: 'willy', color: '#3ecbff', patrol: '6.4s', delay: '-1.2s' },
   'pm-btc-15m': { id: 'walker', color: '#ffb020', patrol: '9.2s', delay: '-4.4s' },
@@ -56,16 +64,20 @@ function money(n, signed) {
 function fmtAxis(asset, n) {
   const v = Number(n);
   if (!Number.isFinite(v)) return '';
-  if (String(asset).toUpperCase() === 'XRP' || Math.abs(v) < 20) return v.toFixed(4);
-  return Math.round(v).toLocaleString('en-US');
+  const digits = String(asset).toUpperCase() === 'XRP' ? 5 : 2;
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
-function fmtSpot(asset, n) {
+function fmtSpot(asset, n, digits) {
   const v = Number(n);
   if (!Number.isFinite(v)) return '—';
-  const xrp = String(asset || '').toUpperCase() === 'XRP' || v < 20;
-  const digits = xrp ? 4 : 2;
-  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const d = Number.isFinite(digits) ? digits : (String(asset || '').toUpperCase() === 'XRP' ? 5 : 2);
+  return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+function fmtPx(asset, n, digits) {
+  const body = fmtSpot(asset, n, digits);
+  return body === '—' ? body : `$${body}`;
 }
 
 function fmtLeft(sec) {
@@ -126,6 +138,41 @@ function assetOf(bot) {
 
 function productOf(asset) {
   return asset === 'XRP' ? 'XRP-USD' : 'BTC-USD';
+}
+
+function utcSlug(prefix, startSec) {
+  const d = new Date(startSec * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${prefix}-${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}z`;
+}
+
+function localWindow(spec, nowSec) {
+  const start = Math.floor(nowSec / spec.interval) * spec.interval;
+  return { start, end: start + spec.interval, slug: utcSlug(spec.prefix, start) };
+}
+
+function etRange(startSec, endSec) {
+  const partsOf = (sec) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    }).formatToParts(new Date(sec * 1000));
+    const get = (type) => parts.find((part) => part.type === type)?.value || '';
+    return { month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), dayPeriod: get('dayPeriod') };
+  };
+  const clock = (part) => `${part.hour}:${part.minute}${part.dayPeriod}`;
+  const a = partsOf(startSec);
+  const b = partsOf(endSec);
+  return `${a.month} ${a.day}, ${clock(a)} - ${clock(b)}`;
+}
+
+function epochSec(value) {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms / 1000 : null;
 }
 
 const SPRITES = {
@@ -208,9 +255,19 @@ const lastCross = new Map();
 
 const minuteSeries = { 'BTC-USD': [], 'XRP-USD': [] };
 const liveTail = { 'BTC-USD': [], 'XRP-USD': [] };
+const pmSeries = { BTC: [], XRP: [] };
+const pmLastSec = { BTC: 0, XRP: 0 };
 const lastPrice = { 'BTC-USD': null, 'XRP-USD': null };
 const prevDir = { 'BTC-USD': 0, 'XRP-USD': 0 };
-let mktState = 'connecting';
+const priceOrigin = { 'BTC-USD': '', 'XRP-USD': '' };
+const rounds = new Map();
+let priceSource = 'connecting';
+let pmPriceFails = 0;
+let pmPollTimer = null;
+let pmPollBusy = false;
+let pmHistoryLoading = false;
+let coinbaseOn = false;
+let cbWsLive = false;
 let ws;
 let wsBackoff = 1000;
 let wsRetry = null;
@@ -286,9 +343,73 @@ function syncBaselines(data) {
 }
 
 function liveLeft(bot) {
+  const spec = ROUND_SPECS[bot.source];
+  if (spec) {
+    const nowSec = Date.now() / 1000;
+    const local = localWindow(spec, nowSec);
+    const round = rounds.get(bot.source);
+    const end = round && round.slug === local.slug && Number.isFinite(round.windowEndSec)
+      ? round.windowEndSec
+      : local.end;
+    return Math.max(0, end - nowSec);
+  }
   const base = baselines.get(bot.source);
   if (!base) return Math.max(0, Number(bot.time_left_sec) || 0);
   return Math.max(0, base.left - (performance.now() - base.at) / 1000);
+}
+
+// Round clock, Price to Beat, and the index print come from polymarket.us.
+// A cached state.json must not overwrite them for the four live windows.
+function alignedRound(bot) {
+  const spec = ROUND_SPECS[bot.source];
+  if (!spec) return null;
+  const local = localWindow(spec, Date.now() / 1000);
+  const round = rounds.get(bot.source);
+  if (!round || round.slug !== local.slug) return { spec, local, round: null };
+  return { spec, local, round };
+}
+
+function digitsFor(bot) {
+  const assetName = assetOf(bot);
+  const fallback = assetName === 'XRP' ? 5 : 2;
+  const aligned = alignedRound(bot);
+  if (aligned && aligned.round && Number.isFinite(aligned.round.priceDecimals)) return aligned.round.priceDecimals;
+  return fallback;
+}
+
+function liveBeat(bot) {
+  const aligned = alignedRound(bot);
+  if (aligned) {
+    const beat = aligned.round ? Number(aligned.round.priceToBeat) : NaN;
+    return Number.isFinite(beat) ? beat : null;
+  }
+  const ref = Number(bot.ref_price);
+  return Number.isFinite(ref) ? ref : null;
+}
+
+function liveSpot(bot) {
+  if (ROUND_SPECS[bot.source]) {
+    const px = lastPrice[productOf(assetOf(bot))];
+    return Number.isFinite(px) ? px : null;
+  }
+  const spot = Number(bot.spot);
+  return Number.isFinite(spot) ? spot : null;
+}
+
+function windowLabel(bot) {
+  const aligned = alignedRound(bot);
+  if (!aligned) return bot.title || bot.slug || 'Window';
+  if (aligned.round && aligned.round.subtitle) return aligned.round.subtitle;
+  return etRange(aligned.local.start, aligned.local.end);
+}
+
+function indexFor(assetName) {
+  for (const [source, spec] of Object.entries(ROUND_SPECS)) {
+    if (spec.asset !== assetName) continue;
+    const symbol = rounds.get(source)?.indexSymbol;
+    if (symbol) return symbol;
+  }
+  return assetName === 'XRP' ? 'XRPUSD_RTI' : 'BRTI';
 }
 
 function orderedBots() {
@@ -525,7 +646,9 @@ function buildLane(bot) {
         h('div', { class: 'float-pnl' }))),
     h('div', { class: 'lane-meta' },
       h('span', { class: 'lane-status' }),
-      h('span', { class: 'lane-left', 'data-left-for': bot.source }))
+      h('div', { class: 'time-block' },
+        h('span', { class: 'k' }, 'Round timer'),
+        h('b', { class: 'lane-time', 'data-left-for': bot.source }, '—')))
   );
   lane.style.setProperty('--bot', meta.color);
   lane.style.setProperty('--patrol', meta.patrol);
@@ -553,7 +676,9 @@ function updateLane(lane, bot, visual) {
   }
   const badge = lane.querySelector('.float-pnl');
   badge.textContent = visual.cele ? money(visual.cele.pnl, true) : '';
-  lane.setAttribute('aria-label', `${bot.bot_name || 'Bot'}, ${assetOf(bot)} ${bot.timeframe || ''}, ${visual.label}`);
+  const leftEl = lane.querySelector('[data-left-for]');
+  const left = leftEl ? leftEl.textContent : '';
+  lane.setAttribute('aria-label', `${bot.bot_name || 'Bot'}, ${assetOf(bot)} ${bot.timeframe || ''}, ${visual.label}, round timer ${left}`);
 }
 
 function buildCard(bot) {
@@ -574,11 +699,14 @@ function buildCard(bot) {
   },
     h('div', { class: 'card-top' },
       h('div', null, slot('name', 'div', 'card-name'), slot('tf', 'div', 'card-tf')),
-      h('div', null, slot('label', 'div', 'card-label'), slot('left', 'div', 'count', { 'data-left-for': bot.source }))),
+      h('div', { class: 'time-block' },
+        slot('label', 'div', 'card-label'),
+        h('span', { class: 'k' }, 'Round timer'),
+        slot('left', 'div', 'count', { 'data-left-for': bot.source }))),
     slot('title', 'div', 'card-title'),
     h('div', { class: 'card-spot' },
-      h('div', { class: 'spot-col' }, h('span', { class: 'k' }, 'Spot'), slot('spot', 'b')),
-      h('div', { class: 'spot-col' }, h('span', { class: 'k' }, 'Price to beat'), slot('beat', 'b'))),
+      h('div', { class: 'spot-col' }, h('span', { class: 'k' }, 'Current price'), slot('spot', 'b')),
+      h('div', { class: 'spot-col' }, h('span', { class: 'k' }, 'Price to Beat'), slot('beat', 'b'))),
     slot('delta', 'div', 'delta'),
     h('div', null,
       h('div', { class: 'prob-row' }, slot('fair', 'span'), slot('edge', 'span', 'edge')),
@@ -598,23 +726,7 @@ function updateCard(card, bot, visual) {
   refs.name.textContent = bot.bot_name || 'Bot';
   refs.tf.textContent = `${assetName} ${bot.timeframe || ''}`.trim();
   refs.label.textContent = visual.label;
-  refs.title.textContent = bot.title || bot.slug || 'Window';
-  const spot = Number(bot.spot);
-  const ref = Number(bot.ref_price);
-  refs.spot.textContent = fmtSpot(assetName, spot);
-  refs.beat.textContent = fmtSpot(assetName, ref);
-  if (Number.isFinite(spot) && Number.isFinite(ref)) {
-    const d = spot - ref;
-    const pct = ref ? (d / ref) * 100 : 0;
-    const digits = assetName === 'XRP' ? 4 : 2;
-    const sign = d > 0 ? '+' : d < 0 ? '−' : '';
-    const dir = d > 0 ? 'ABOVE' : d < 0 ? 'BELOW' : 'AT BEAT';
-    refs.delta.textContent = `${sign}${Math.abs(d).toFixed(digits)} · ${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(2)}% · ${dir}`;
-    refs.delta.className = `delta ${d > 0 ? 'above' : d < 0 ? 'below' : ''}`;
-  } else {
-    refs.delta.textContent = '—';
-    refs.delta.className = 'delta';
-  }
+  paintMarket(card, bot);
   const fair = unitProb(bot.fair_p_up);
   const bid = Number(bot.up_bid);
   const ask = Number(bot.up_ask);
@@ -651,6 +763,31 @@ function updateCard(card, bot, visual) {
   } else refs.open.hidden = true;
   card.setAttribute('aria-pressed', focusSource === bot.source ? 'true' : 'false');
   card.setAttribute('aria-label', `${bot.bot_name} details, ${visual.label}`);
+}
+
+function paintMarket(card, bot) {
+  const refs = card._refs;
+  const assetName = assetOf(bot);
+  const digits = digitsFor(bot);
+  const spot = liveSpot(bot);
+  const beat = liveBeat(bot);
+  refs.title.textContent = windowLabel(bot);
+  refs.spot.textContent = fmtPx(assetName, spot, digits);
+  refs.beat.textContent = fmtPx(assetName, beat, digits);
+  if (Number.isFinite(spot) && Number.isFinite(beat)) {
+    const d = spot - beat;
+    const pct = beat ? (d / beat) * 100 : 0;
+    const sign = d > 0 ? '+' : d < 0 ? '−' : '';
+    const dir = d > 0 ? 'ABOVE' : d < 0 ? 'BELOW' : 'AT BEAT';
+    refs.delta.textContent = `${sign}$${Math.abs(d).toFixed(digits)} · ${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(2)}% · ${dir}`;
+    refs.delta.className = `delta ${d > 0 ? 'above' : d < 0 ? 'below' : ''}`;
+  } else if (beat == null) {
+    refs.delta.textContent = 'Price to Beat syncing';
+    refs.delta.className = 'delta';
+  } else {
+    refs.delta.textContent = 'Current price syncing';
+    refs.delta.className = 'delta';
+  }
 }
 
 function num2(n) {
@@ -735,20 +872,22 @@ function paintCountdown() {
       if (el.textContent !== text) el.textContent = text;
       el.classList.toggle('urgent', cls === 'urgent');
       el.classList.toggle('zero', cls === 'zero');
-      if (el.classList.contains('count')) el.classList.add('count');
-      if (el.classList.contains('lane-left')) el.classList.add('lane-left');
     });
     const lane = laneNodes.get(bot.source);
     const card = cardNodes.get(bot.source);
     const visual = derive(bot, now);
     if (lane) updateLane(lane, bot, visual);
     if (card) {
+      paintMarket(card, bot);
       const label = card._refs.label;
       if (label.textContent !== visual.label) label.textContent = visual.label;
       if (visual.pos) {
         card._refs.open.hidden = false;
         card._refs.open.textContent = `Open ${sideWord(visual.pos.side)} · in ${num2(visual.pos.entry)} · bid ${num2(visual.pos.bid)} · ${money(visual.pos.pnl, true)}`;
       }
+      const beat = card._refs.beat.textContent;
+      const spot = card._refs.spot.textContent;
+      card.setAttribute('aria-label', `${bot.bot_name} details, ${visual.label}, round timer ${text}, current price ${spot}, price to beat ${beat}`);
     }
   }
 }
@@ -797,11 +936,21 @@ function setAsset(next) {
   $('btnBTC').setAttribute('aria-pressed', asset === 'BTC' ? 'true' : 'false');
   $('btnXRP').setAttribute('aria-pressed', asset === 'XRP' ? 'true' : 'false');
   $('chart-title').textContent = asset === 'BTC' ? 'Bitcoin' : 'XRP';
-  $('chart-sub').textContent = `${productOf(asset)} · 1 minute · Price to Beat`;
   $('miniLabel').textContent = asset === 'BTC' ? 'XRP' : 'BTC';
+  refreshChartSub();
   paintQuotes();
   renderLegend();
+  renderOverlay();
   paintFocus();
+}
+
+function refreshChartSub() {
+  const idx = indexFor(asset);
+  const sub = $('chart-sub');
+  if (!sub) return;
+  if (priceSource === 'polymarket') sub.textContent = `polymarket.us · ${idx} · 1 second`;
+  else if (priceSource === 'coinbase') sub.textContent = `${productOf(asset)} · Coinbase fallback`;
+  else sub.textContent = `polymarket.us · ${idx} · connecting`;
 }
 
 function renderLegend() {
@@ -810,25 +959,75 @@ function renderLegend() {
   if (!latest) return;
   for (const bot of orderedBots()) {
     if (assetOf(bot) !== asset) continue;
-    const ref = Number(bot.ref_price);
-    if (!Number.isFinite(ref)) continue;
-    const spot = lastPrice[productOf(asset)];
-    const dir = Number.isFinite(spot) ? (spot >= ref ? 'above' : 'below') : '';
+    const beat = liveBeat(bot);
+    if (!Number.isFinite(beat)) continue;
+    const spot = liveSpot(bot);
+    const dir = Number.isFinite(spot) ? (spot > beat ? 'above' : spot < beat ? 'below' : 'at') : '';
     const item = h('span', null,
       h('i'),
-      `${bot.bot_name || 'Bot'} ${bot.timeframe || ''}  ${fmtSpot(asset, ref)}${dir ? ` · spot ${dir}` : ''}`);
+      `${bot.bot_name || 'Bot'} ${bot.timeframe || ''} · Price to Beat ${fmtPx(asset, beat, digitsFor(bot))}${dir ? ` · Current ${dir}` : ''}`);
     item.style.color = metaFor(bot).color;
     if (focusSource && focusSource !== bot.source) item.style.opacity = '0.45';
     root.append(item);
   }
 }
 
-function setMkt(state) {
-  mktState = state;
+function renderOverlay() {
+  const px = lastPrice[productOf(asset)];
+  const priceEl = $('ovPx');
+  const idxEl = $('ovIdx');
+  if (priceEl) priceEl.textContent = fmtPx(asset, px);
+  if (idxEl) idxEl.textContent = indexFor(asset);
+  const root = $('ovRounds');
+  if (!root) return;
+  const bots = latest ? botsForAsset(asset) : [];
+  const sig = bots.map((bot) => bot.source).join('|');
+  if (root.dataset.sig !== sig) {
+    root.dataset.sig = sig;
+    root.replaceChildren();
+    for (const bot of bots) {
+      const chip = h('div', { class: 'ov-round', dataset: { source: bot.source } },
+        h('b', { class: 'ov-name' }),
+        h('span', { class: 'k' }, 'Round timer'),
+        h('em', { class: 'ov-left', 'data-left-for': bot.source }, '—'),
+        h('span', { class: 'k' }, 'Price to Beat'),
+        h('strong', { class: 'ov-beat' }, '—'));
+      chip.style.setProperty('--bot', metaFor(bot).color);
+      root.append(chip);
+    }
+  }
+  for (const bot of bots) {
+    const chip = root.querySelector(`[data-source="${bot.source}"]`);
+    if (!chip) continue;
+    chip.querySelector('.ov-name').textContent = `${bot.bot_name || 'Bot'} ${bot.timeframe || ''}`.trim();
+    chip.querySelector('.ov-name').style.color = metaFor(bot).color;
+    const beat = liveBeat(bot);
+    chip.querySelector('.ov-beat').textContent = fmtPx(assetOf(bot), beat, digitsFor(bot));
+    chip.style.opacity = focusSource && focusSource !== bot.source ? '0.45' : '1';
+  }
+}
+
+function setMktPill() {
   const pill = $('pillMkt');
-  pill.dataset.state = state;
-  const labels = { connecting: 'connecting', live: 'live', polling: 'polling', down: 'offline' };
-  pill.querySelector('em').textContent = labels[state] || state;
+  const name = pill.querySelector('b');
+  const em = pill.querySelector('em');
+  if (priceSource === 'polymarket') {
+    name.textContent = 'polymarket.us';
+    em.textContent = 'LIVE';
+    pill.dataset.state = 'live';
+    pill.title = 'Round windows, Price to Beat, and CF Benchmarks prices from polymarket.us';
+  } else if (priceSource === 'coinbase') {
+    name.textContent = 'Coinbase';
+    em.textContent = cbWsLive ? 'fallback' : 'fallback poll';
+    pill.dataset.state = 'polling';
+    pill.title = 'polymarket.us price stream failed — showing Coinbase public prices';
+  } else {
+    name.textContent = 'polymarket.us';
+    em.textContent = pmPriceFails > 0 ? 'retrying' : 'connecting';
+    pill.dataset.state = 'connecting';
+    pill.title = 'Connecting to polymarket.us';
+  }
+  refreshChartSub();
 }
 
 function parseTime(value) {
@@ -838,7 +1037,7 @@ function parseTime(value) {
   return Number.isFinite(ms) ? ms : Date.now();
 }
 
-function seriesOf(product) {
+function coinbaseSeries(product) {
   const minutes = minuteSeries[product];
   const tail = liveTail[product];
   if (!tail.length) return minutes;
@@ -846,11 +1045,30 @@ function seriesOf(product) {
   return minutes.filter((p) => p.t < bucket).concat(tail);
 }
 
-function ingestTick(product, price, timeMs) {
+function seriesOf(product) {
+  const pm = pmSeries[product.startsWith('XRP') ? 'XRP' : 'BTC'];
+  if (priceSource !== 'coinbase') return pm;
+  const coinbase = coinbaseSeries(product);
+  if (coinbase.length >= 2) return coinbase;
+  return pm.length >= 2 ? pm : coinbase;
+}
+
+function publishPrice(product, price, origin) {
   if (!Number.isFinite(price)) return;
   const prev = lastPrice[product];
+  const same = priceOrigin[product] === origin;
   lastPrice[product] = price;
-  prevDir[product] = prev == null || price === prev ? prevDir[product] : price > prev ? 1 : -1;
+  priceOrigin[product] = origin;
+  if (prev != null && price !== prev) {
+    prevDir[product] = price > prev ? 1 : -1;
+    if (same) detectCross(product, prev, price);
+  }
+}
+
+function ingestTick(product, price, timeMs) {
+  if (priceSource === 'polymarket') return;
+  if (!Number.isFinite(price)) return;
+  publishPrice(product, price, 'coinbase');
   const tail = liveTail[product];
   const last = tail[tail.length - 1];
   if (last && timeMs - last.t < 100) {
@@ -865,11 +1083,11 @@ function ingestTick(product, price, timeMs) {
   if (!bar || bar.t < bucket) minutes.push({ t: bucket, p: price });
   else if (bar.t === bucket) bar.p = price;
   if (minutes.length > 420) minutes.splice(0, minutes.length - 420);
-  if (prev != null && prev !== price) detectCross(product, prev, price);
   paintQuotes();
 }
 
 async function loadHistory(product, attempt = 0) {
+  if (priceSource === 'polymarket') return;
   try {
     const res = await fetch(`https://api.exchange.coinbase.com/products/${product}/candles?granularity=60`, { cache: 'no-store' });
     if (!res.ok) throw new Error(String(res.status));
@@ -880,10 +1098,11 @@ async function loadHistory(product, attempt = 0) {
       p: Number(row[4])
     })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.p));
     if (points.length < 2) throw new Error('short');
+    if (priceSource === 'polymarket') return;
     const tail = liveTail[product];
     const tailStart = tail.length ? tail[0].t : Infinity;
     minuteSeries[product] = points.filter((p) => p.t < tailStart);
-    if (lastPrice[product] == null) lastPrice[product] = points[points.length - 1].p;
+    if (lastPrice[product] == null) publishPrice(product, points[points.length - 1].p, 'coinbase');
     paintQuotes();
   } catch {
     if (attempt < 2) setTimeout(() => loadHistory(product, attempt + 1), 1200 * (attempt + 1));
@@ -893,19 +1112,19 @@ async function loadHistory(product, attempt = 0) {
 function paintQuotes() {
   const btc = lastPrice['BTC-USD'];
   const xrp = lastPrice['XRP-USD'];
-  $('btnBTC').querySelector('em').textContent = btc == null ? '—' : fmtSpot('BTC', btc);
-  $('btnXRP').querySelector('em').textContent = xrp == null ? '—' : fmtSpot('XRP', xrp);
+  $('btnBTC').querySelector('em').textContent = fmtPx('BTC', btc);
+  $('btnXRP').querySelector('em').textContent = fmtPx('XRP', xrp);
   const selected = lastPrice[productOf(asset)];
-  const other = lastPrice[productOf(asset === 'BTC' ? 'XRP' : 'BTC')];
-  const px = $('quotePx');
-  px.textContent = selected == null ? '—' : `$${fmtSpot(asset, selected)}`;
+  const otherName = asset === 'BTC' ? 'XRP' : 'BTC';
+  const other = lastPrice[productOf(otherName)];
+  $('quotePx').textContent = fmtPx(asset, selected);
   const dir = prevDir[productOf(asset)];
   const meta = $('quoteMeta');
-  if (mktState === 'live') meta.textContent = dir > 0 ? 'tick up' : dir < 0 ? 'tick down' : 'tick';
-  else if (mktState === 'polling') meta.textContent = 'rest poll';
-  else meta.textContent = 'waiting';
+  if (priceSource === 'polymarket') meta.textContent = `Current price · ${indexFor(asset)}`;
+  else if (priceSource === 'coinbase') meta.textContent = 'Current price · Coinbase';
+  else meta.textContent = 'Current price';
   meta.className = dir > 0 ? 'up' : dir < 0 ? 'down' : '';
-  $('miniPx').textContent = other == null ? '—' : fmtSpot(asset === 'BTC' ? 'XRP' : 'BTC', other);
+  $('miniPx').textContent = fmtPx(otherName, other);
 }
 
 function botsForAsset(name) {
@@ -916,7 +1135,7 @@ function detectCross(product, prev, price) {
   const name = product.startsWith('XRP') ? 'XRP' : 'BTC';
   const now = Date.now();
   for (const bot of botsForAsset(name)) {
-    const ref = Number(bot.ref_price);
+    const ref = liveBeat(bot);
     if (!Number.isFinite(ref)) continue;
     if ((prev - ref) === 0 || (price - ref) === 0) continue;
     if ((prev - ref) * (price - ref) > 0) continue;
@@ -939,20 +1158,28 @@ function detectCross(product, prev, price) {
 }
 
 function connectWS() {
+  if (priceSource === 'polymarket') return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   let socket;
   try {
     socket = new WebSocket('wss://ws-feed.exchange.coinbase.com');
   } catch {
-    setMkt(anyPrice() ? 'polling' : 'down');
+    cbWsLive = false;
+    setMktPill();
     startPricePolling();
     scheduleReconnect();
     return;
   }
   ws = socket;
   socket.onopen = () => {
+    if (priceSource === 'polymarket') {
+      try { socket.close(); } catch { /* recovered */ }
+      return;
+    }
     wsBackoff = 1000;
-    setMkt('live');
+    cbWsLive = true;
+    priceSource = 'coinbase';
+    setMktPill();
     stopPricePolling();
     socket.send(JSON.stringify({
       type: 'subscribe',
@@ -961,20 +1188,26 @@ function connectWS() {
     }));
   };
   socket.onmessage = (event) => {
+    if (priceSource === 'polymarket') return;
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
     if (!msg || msg.type !== 'ticker') return;
     if (!PRODUCTS.includes(msg.product_id)) return;
     ingestTick(msg.product_id, Number(msg.price), parseTime(msg.time));
-    if (mktState !== 'live') {
-      setMkt('live');
+    if (!cbWsLive) {
+      cbWsLive = true;
+      priceSource = 'coinbase';
+      setMktPill();
       stopPricePolling();
     }
   };
   socket.onerror = () => {};
   socket.onclose = () => {
-    if (!anyPrice()) setMkt('down');
-    else if (mktState === 'live') setMkt('polling');
+    if (ws === socket) ws = null;
+    cbWsLive = false;
+    if (priceSource === 'polymarket') return;
+    priceSource = 'coinbase';
+    setMktPill();
     startPricePolling();
     scheduleReconnect();
   };
@@ -990,10 +1223,6 @@ function scheduleReconnect() {
   }, wait);
 }
 
-function anyPrice() {
-  return lastPrice['BTC-USD'] != null || lastPrice['XRP-USD'] != null;
-}
-
 function startPricePolling() {
   if (pricePoll) return;
   pollPrices();
@@ -1006,7 +1235,7 @@ function stopPricePolling() {
 }
 
 async function pollPrices() {
-  if (mktState === 'live') return;
+  if (priceSource === 'polymarket' || cbWsLive) return;
   let ok = false;
   for (const product of PRODUCTS) {
     try {
@@ -1019,8 +1248,11 @@ async function pollPrices() {
       ok = true;
     } catch { /* next poll */ }
   }
-  if (mktState === 'live') return;
-  setMkt(ok ? 'polling' : (anyPrice() ? 'polling' : 'down'));
+  if (priceSource === 'polymarket' || cbWsLive) return;
+  if (ok) {
+    priceSource = 'coinbase';
+    setMktPill();
+  }
 }
 
 function resize() {
@@ -1057,7 +1289,7 @@ function drawChart(canvas, product, box, full) {
   const name = product.startsWith('XRP') ? 'XRP' : 'BTC';
   const refs = full && latest ? botsForAsset(name).map((bot) => ({
     bot,
-    ref: Number(bot.ref_price),
+    ref: liveBeat(bot),
     color: metaFor(bot).color
   })).filter((r) => Number.isFinite(r.ref)) : [];
   if (points.length < 2) {
@@ -1065,13 +1297,24 @@ function drawChart(canvas, product, box, full) {
       ctx.fillStyle = '#8e9bb0';
       ctx.font = '12px IBM Plex Mono, ui-monospace, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(mktState === 'down' ? 'Coinbase unreachable — retrying' : 'Loading Coinbase history…', w / 2, h / 2);
+      const msg = priceSource === 'coinbase'
+        ? 'Loading Coinbase fallback…'
+        : (pmPriceFails > 0 ? 'Reconnecting to polymarket.us…' : 'Loading polymarket.us prices…');
+      ctx.fillText(msg, w / 2, h / 2);
     }
     return;
   }
-  const padL = full ? 68 : 2;
-  const padR = full ? 86 : 4;
-  const padT = full ? 16 : 4;
+  const overlayH = full && $('chartOverlay') ? $('chartOverlay').offsetHeight : 0;
+  ctx.font = '11px IBM Plex Mono, ui-monospace, monospace';
+  const sideSample = refs.reduce((widest, r) => {
+    const text = `${r.bot.bot_name || ''} ${r.bot.timeframe || ''} PTB`.trim();
+    return text.length > widest.length ? text : widest;
+  }, '');
+  const sideW = sideSample ? Math.ceil(ctx.measureText(sideSample).width) + 18 : 0;
+  const showSide = full && sideW > 0 && w >= 640;
+  const padL = full ? Math.max(74, Math.ceil(ctx.measureText(fmtAxis(name, points[points.length - 1].p)).width) + 16) : 2;
+  const padR = full ? (showSide ? sideW : 12) : 4;
+  const padT = full ? Math.max(18, overlayH + 16) : 4;
   const padB = full ? 22 : 4;
   const plotL = padL;
   const plotR = w - padR;
@@ -1161,7 +1404,7 @@ function drawChart(canvas, product, box, full) {
       ctx.moveTo(plotL, y);
       ctx.lineTo(plotR, y);
       ctx.stroke();
-      labels.push({ y, text: `${r.bot.bot_name || ''} ${r.bot.timeframe || ''}`.trim(), color: r.color, dim });
+      labels.push({ y, text: `${r.bot.bot_name || ''} ${r.bot.timeframe || ''} PTB`.trim(), color: r.color, dim });
     }
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
@@ -1169,12 +1412,14 @@ function drawChart(canvas, product, box, full) {
     for (let i = 1; i < labels.length; i++) {
       if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
     }
-    for (const label of labels) {
-      const y = Math.min(plotB - 2, Math.max(plotT + 10, label.y));
-      ctx.globalAlpha = label.dim ? 0.35 : 1;
-      ctx.fillStyle = label.color;
-      ctx.textAlign = 'left';
-      ctx.fillText(label.text, plotR + 6, y + 3);
+    if (showSide) {
+      for (const label of labels) {
+        const y = Math.min(plotB - 2, Math.max(plotT + 10, label.y));
+        ctx.globalAlpha = label.dim ? 0.35 : 1;
+        ctx.fillStyle = label.color;
+        ctx.textAlign = 'left';
+        ctx.fillText(label.text, plotR + 6, y + 3);
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -1193,7 +1438,8 @@ function drawChart(canvas, product, box, full) {
   const last = points[points.length - 1];
   const x = xOf(last.t);
   const y = yOf(last.p);
-  const pulse = 3.2 + Math.sin(performance.now() / 180) * 1.3;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pulse = reduceMotion ? 3.4 : 3.2 + Math.sin(performance.now() / 180) * 1.3;
   ctx.beginPath();
   ctx.fillStyle = name === 'XRP' ? 'rgba(122,240,224,0.25)' : 'rgba(243,239,228,0.22)';
   ctx.arc(x, y, pulse + 5, 0, Math.PI * 2);
@@ -1204,7 +1450,7 @@ function drawChart(canvas, product, box, full) {
   ctx.fill();
 
   if (full && w >= 680 && x > plotL + 90) {
-    const tag = `$${fmtSpot(name, last.p)}`;
+    const tag = fmtPx(name, last.p);
     ctx.font = '12px IBM Plex Mono, ui-monospace, monospace';
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f4f6fb';
@@ -1224,6 +1470,242 @@ function bindControls() {
   $('miniSwitch').addEventListener('click', () => setAsset(asset === 'BTC' ? 'XRP' : 'BTC'));
 }
 
+function assetKey(assetField) {
+  const symbol = assetField && (assetField.symbol || (assetField.asset && assetField.asset.symbol));
+  if (symbol === 'xrp') return 'XRP';
+  if (symbol === 'btc') return 'BTC';
+  return null;
+}
+
+function appendCandles(assetName, candles) {
+  const series = pmSeries[assetName];
+  let touched = false;
+  for (const candle of candles) {
+    const sec = Number(candle.timestamp);
+    const price = Number(candle.close);
+    if (!Number.isFinite(sec) || !Number.isFinite(price)) continue;
+    const t = sec * 1000;
+    const last = series[series.length - 1];
+    if (!last || t > last.t) series.push({ t, p: price });
+    else if (t === last.t) last.p = price;
+    else {
+      let i = series.length - 1;
+      while (i >= 0 && series[i].t > t) i--;
+      if (i >= 0 && series[i].t === t) series[i].p = price;
+      else series.splice(i + 1, 0, { t, p: price });
+    }
+    if (sec > (pmLastSec[assetName] || 0)) pmLastSec[assetName] = sec;
+    touched = true;
+  }
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  while (series.length && series[0].t < cutoff) series.shift();
+  if (series.length > 980) series.splice(0, series.length - 960);
+  if (touched && series.length && priceSource !== 'coinbase') {
+    publishPrice(productOf(assetName), series[series.length - 1].p, 'polymarket');
+  }
+  return touched;
+}
+
+function ingestPmCandles(payload) {
+  if (!payload || !Array.isArray(payload.series)) return false;
+  let recognized = false;
+  for (const row of payload.series) {
+    const key = assetKey(row.asset);
+    if (!key) continue;
+    recognized = true;
+    appendCandles(key, Array.isArray(row.candles) ? row.candles : []);
+  }
+  return recognized;
+}
+
+function publishPmTails() {
+  const btc = pmSeries.BTC;
+  const xrp = pmSeries.XRP;
+  if (btc.length) publishPrice('BTC-USD', btc[btc.length - 1].p, 'polymarket');
+  if (xrp.length) publishPrice('XRP-USD', xrp[xrp.length - 1].p, 'polymarket');
+}
+
+async function pmPost(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1'
+    },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+
+function rollRounds() {
+  const nowMs = Date.now();
+  const nowSec = nowMs / 1000;
+  for (const [source, spec] of Object.entries(ROUND_SPECS)) {
+    const local = localWindow(spec, nowSec);
+    let round = rounds.get(source);
+    if (!round || round.slug !== local.slug) {
+      round = {
+        slug: local.slug,
+        windowStartSec: local.start,
+        windowEndSec: local.end,
+        nextWindowStartSec: null,
+        priceToBeat: null,
+        priceDecimals: spec.asset === 'XRP' ? 5 : 2,
+        indexSymbol: spec.asset === 'XRP' ? 'XRPUSD_RTI' : 'BRTI',
+        subtitle: '',
+        lastFetchMs: 0,
+        fetching: false,
+        ok: false
+      };
+      rounds.set(source, round);
+    }
+    const missing = !Number.isFinite(round.priceToBeat);
+    const wait = missing ? 4000 : 15000;
+    if (!round.fetching && (round.lastFetchMs === 0 || nowMs - round.lastFetchMs >= wait)) {
+      fetchRound(source, round.slug);
+    }
+  }
+}
+
+async function fetchRound(source, slug) {
+  const cur = rounds.get(source);
+  if (!cur || cur.slug !== slug || cur.fetching) return;
+  cur.fetching = true;
+  try {
+    const data = await pmPost(PM_EVENT, { slug });
+    const nowRound = rounds.get(source);
+    if (!nowRound || nowRound.slug !== slug) return;
+    const market = data && data.event && data.event.markets && data.event.markets[0];
+    const terms = market && market.assetPriceTerms;
+    if (!market || !terms) {
+      nowRound.ok = false;
+      return;
+    }
+    const beat = Number(terms.priceToBeat && terms.priceToBeat.value);
+    const start = epochSec(terms.windowStart);
+    const end = epochSec(terms.windowEnd);
+    const next = epochSec(terms.nextWindowStart);
+    if (start != null) nowRound.windowStartSec = start;
+    if (end != null) nowRound.windowEndSec = end;
+    if (next != null) nowRound.nextWindowStartSec = next;
+    nowRound.priceToBeat = Number.isFinite(beat) ? beat : null;
+    const decimals = Number(terms.priceDecimals);
+    if (Number.isFinite(decimals)) nowRound.priceDecimals = decimals;
+    if (terms.indexSymbol) nowRound.indexSymbol = terms.indexSymbol;
+    if (market.subtitle) nowRound.subtitle = market.subtitle;
+    nowRound.ok = Number.isFinite(nowRound.priceToBeat);
+    refreshChartSub();
+  } catch {
+    const nowRound = rounds.get(source);
+    if (nowRound && nowRound.slug === slug) nowRound.ok = false;
+  } finally {
+    const nowRound = rounds.get(source);
+    if (nowRound && nowRound.slug === slug) {
+      nowRound.fetching = false;
+      nowRound.lastFetchMs = Date.now();
+    }
+  }
+}
+
+function startCoinbaseFallback() {
+  priceSource = 'coinbase';
+  setMktPill();
+  if (!coinbaseOn) {
+    coinbaseOn = true;
+    loadHistory('BTC-USD');
+    loadHistory('XRP-USD');
+  }
+  connectWS();
+  if (!cbWsLive) startPricePolling();
+}
+
+function stopCoinbase() {
+  coinbaseOn = false;
+  cbWsLive = false;
+  stopPricePolling();
+  if (wsRetry) {
+    clearTimeout(wsRetry);
+    wsRetry = null;
+  }
+  if (ws) {
+    const socket = ws;
+    ws = null;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    try { socket.close(); } catch { /* already closed */ }
+  }
+}
+
+async function loadPmHistory() {
+  if (pmHistoryLoading || priceSource === 'polymarket') return;
+  pmHistoryLoading = true;
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const data = await pmPost(PM_HISTORY, {
+      assets: ['crypto:btc', 'crypto:xrp'],
+      bucket: 'ASSET_PRICE_BUCKET_1S',
+      from: now - 900,
+      to: now
+    });
+    if (!ingestPmCandles(data)) throw new Error('shape');
+    pmPriceFails = 0;
+    priceSource = 'polymarket';
+    stopCoinbase();
+    publishPmTails();
+    setMktPill();
+    paintQuotes();
+    startPmPoll();
+  } catch {
+    pmPriceFails += 1;
+    if (pmPriceFails >= 2) startCoinbaseFallback();
+    else setMktPill();
+    setTimeout(loadPmHistory, 1200 * pmPriceFails);
+  } finally {
+    pmHistoryLoading = false;
+  }
+}
+
+function startPmPoll() {
+  if (pmPollTimer) return;
+  pmPollTimer = setInterval(pollPmTicks, 1500);
+}
+
+async function pollPmTicks() {
+  if (pmPollBusy) return;
+  pmPollBusy = true;
+  const now = Math.floor(Date.now() / 1000);
+  const lastBtc = pmLastSec.BTC || now - 5;
+  const lastXrp = pmLastSec.XRP || now - 5;
+  let from = Math.min(lastBtc, lastXrp) - 2;
+  if (now - from > 900) from = now - 900;
+  from = Math.floor(from);
+  try {
+    const data = await pmPost(PM_HISTORY, {
+      assets: ['crypto:btc', 'crypto:xrp'],
+      bucket: 'ASSET_PRICE_BUCKET_1S',
+      from,
+      to: now + 2
+    });
+    if (!ingestPmCandles(data)) throw new Error('shape');
+    pmPriceFails = 0;
+    const recovered = priceSource !== 'polymarket';
+    priceSource = 'polymarket';
+    if (recovered) stopCoinbase();
+    publishPmTails();
+    setMktPill();
+    paintQuotes();
+  } catch {
+    pmPriceFails += 1;
+    if (pmPriceFails >= 3) startCoinbaseFallback();
+  } finally {
+    pmPollBusy = false;
+  }
+}
+
 function boot() {
   buildStats();
   bindControls();
@@ -1231,12 +1713,13 @@ function boot() {
   resize();
   new ResizeObserver(() => resize()).observe($('chartStage'));
   loop();
-  loadHistory('BTC-USD');
-  loadHistory('XRP-USD');
-  connectWS();
+  rollRounds();
+  loadPmHistory();
   pollFeed();
   setInterval(pollFeed, 4000);
   setInterval(() => {
+    rollRounds();
+    renderOverlay();
     paintCountdown();
     updateFeedPill();
     renderLegend();
@@ -1245,10 +1728,14 @@ function boot() {
     if (document.hidden) {
       chartLoop = false;
       cancelAnimationFrame(chartRaf);
-    } else if (!chartLoop) {
+      return;
+    }
+    if (!chartLoop) {
       chartLoop = true;
       loop();
     }
+    if (priceSource === 'polymarket' || pmSeries.BTC.length || pmSeries.XRP.length) pollPmTicks();
+    rollRounds();
   });
 }
 
