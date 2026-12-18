@@ -6,12 +6,13 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#07080c">
   <title>Paper Floor · Live Polymarket Bots</title>
-  <meta name="description" content="Live action floor for Willy, Walker, Rosito, and Neo — paper-trading Polymarket BTC and XRP up/down bots, with a real-time Coinbase chart.">
+  <meta name="description" content="Live action floor for Willy, Walker, Rosito, and Neo — paper-trading Polymarket BTC and XRP up/down bots, with round clocks, Price to Beat, and CF Benchmarks prices from polymarket.us.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2307080c'/%3E%3Ccircle cx='10' cy='12' r='3' fill='%233ecbff'/%3E%3Ccircle cx='22' cy='12' r='3' fill='%23ffb020'/%3E%3Ccircle cx='10' cy='22' r='3' fill='%23ff4f9a'/%3E%3Ccircle cx='22' cy='22' r='3' fill='%23c6f54e'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://web.polymarket.us">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=1">
+  <link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
   <div class="app">
@@ -24,7 +25,7 @@
         </div>
       </div>
       <div class="conns" aria-label="Live connections">
-        <span class="pill" id="pillMkt" data-state="connecting" role="status"><i></i><b>Coinbase</b><em>connecting</em></span>
+        <span class="pill" id="pillMkt" data-state="connecting" role="status"><i></i><b>polymarket.us</b><em>connecting</em></span>
         <span class="pill" id="pillFeed" data-state="connecting" role="status"><i></i><b>Bot feed</b><em>connecting</em></span>
       </div>
       <div class="stats" id="stats"></div>
@@ -34,17 +35,17 @@
       <section class="panel chart-panel" aria-labelledby="chart-title">
         <div class="panel-head">
           <div>
-            <h2 id="chart-title">Market</h2>
-            <p id="chart-sub">Coinbase · 1 minute</p>
+            <h2 id="chart-title">Bitcoin</h2>
+            <p id="chart-sub">polymarket.us · BRTI · 1 second</p>
           </div>
           <div class="toolbar">
             <div class="seg" role="group" aria-label="Chart asset">
-              <button type="button" id="btnBTC" aria-pressed="true"><span>BTC-USD</span><em>—</em></button>
-              <button type="button" id="btnXRP" aria-pressed="false"><span>XRP-USD</span><em>—</em></button>
+              <button type="button" id="btnBTC" aria-pressed="true"><span>BTC</span><em>—</em></button>
+              <button type="button" id="btnXRP" aria-pressed="false"><span>XRP</span><em>—</em></button>
             </div>
             <div class="quote" id="quote">
               <b id="quotePx">—</b>
-              <span id="quoteMeta">live print</span>
+              <span id="quoteMeta">Current price</span>
             </div>
             <button type="button" class="mini" id="miniSwitch" aria-label="Show the other asset">
               <canvas id="mini" width="112" height="42"></canvas>
@@ -53,7 +54,15 @@
           </div>
         </div>
         <div class="chart-stage" id="chartStage">
-          <canvas id="chart" aria-label="Live price chart with Price to Beat lines"></canvas>
+          <canvas id="chart" aria-label="Live polymarket.us price chart with Price to Beat lines"></canvas>
+          <div id="chartOverlay" class="chart-overlay">
+            <div class="ov-price">
+              <span class="k">Current price</span>
+              <b id="ovPx">—</b>
+              <span id="ovIdx" class="ov-idx">BRTI</span>
+            </div>
+            <div id="ovRounds" class="ov-rounds"></div>
+          </div>
           <div id="crossFlash" class="cross-flash" hidden></div>
         </div>
         <div id="refLegend" class="ref-legend"></div>
@@ -71,7 +80,7 @@
     </div>
 
     <section class="roster" aria-labelledby="cards-title">
-      <h2 id="cards-title" class="section-label">Windows</h2>
+      <h2 id="cards-title" class="section-label">Rounds</h2>
       <div id="cards" class="cards"></div>
     </section>
 
@@ -87,10 +96,10 @@
     </section>
 
     <footer class="fineprint">
-      Paper trading only — nothing here sends orders. Spot prices stream from Coinbase public market data. Bot state is the published paper ledger.
+      Paper trading only — nothing here sends orders. Round windows, Price to Beat, and current BTC/XRP prices stream from public polymarket.us data (CF Benchmarks BRTI and XRPUSD_RTI). Coinbase is only a fallback if that stream fails. Bot actions and the ledger are the published paper feed.
     </footer>
   </div>
-  <noscript><p class="noscript">This floor needs JavaScript to stream Coinbase prices and the bot ledger.</p></noscript>
-  <script src="app.js?v=1"></script>
+  <noscript><p class="noscript">This floor needs JavaScript to read polymarket.us prices and the bot ledger.</p></noscript>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

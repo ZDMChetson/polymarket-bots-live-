@@ -9,7 +9,12 @@ Live action view of four Polymarket **paper-trading** bots, hosted as a static s
 | Rosito | `pm-xrp-5m` | XRP 5-minute Up/Down |
 | Neo | `pm-xrp-15m` | XRP 15-minute Up/Down |
 
-The page polls bot state, streams BTC-USD and XRP-USD from Coinbase, and draws each bot's Price to Beat on the chart.
+The page polls bot state. In the browser it also reads public `polymarket.us` market data, with no login:
+
+- **Round clock and Price to Beat** from `GetEventBySlug`, using the current UTC 5-minute or 15-minute window (`btc-updown-5m`, `btc-updown-15m`, `xrp-updown-5m`, `xrp-updown-15m`). The countdown is `windowEnd − now` and rolls to the next slug as soon as the boundary crosses.
+- **Current price and the living chart** from `GetAssetPriceHistory` (1-second CF Benchmarks BRTI and XRPUSD_RTI). The chart loads the last 15 minutes, then appends new ticks about every 1.5 seconds.
+
+Coinbase public market data is used only if those `polymarket.us` calls fail. A cached `state.json` does not overwrite the round timer, Price to Beat, or current coin price. BTC prices show 2 decimals and XRP prices show 5, matching `polymarket.us`.
 
 Nothing on this site sends orders.
 
