@@ -133,6 +133,76 @@ function toneOf(n) {
   return n > 0 ? 'up' : 'down';
 }
 
+// Share prices are 0–1 dollars. Cents keep a locked buy exact (0.86 → 86¢, 0.865 → 86.5¢).
+function fmtCents(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '—';
+  const scaled = Math.round(v * 10000);
+  const neg = scaled < 0;
+  const abs = Math.abs(scaled);
+  const whole = Math.trunc(abs / 100);
+  const frac = abs % 100;
+  const body = frac === 0
+    ? String(whole)
+    : frac % 10 === 0
+      ? `${whole}.${frac / 10}`
+      : `${whole}.${String(frac).padStart(2, '0')}`;
+  return `${neg ? '−' : ''}${body}¢`;
+}
+
+function fmtShareUsd(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '—';
+  const scaled = Math.round(v * 10000);
+  const neg = scaled < 0;
+  const abs = Math.abs(scaled);
+  const whole = Math.trunc(abs / 10000);
+  const frac = abs % 10000;
+  let digits;
+  if (frac % 100 === 0) digits = String(Math.trunc(frac / 100)).padStart(2, '0');
+  else if (frac % 10 === 0) digits = String(Math.trunc(frac / 10)).padStart(3, '0');
+  else digits = String(frac).padStart(4, '0');
+  return `${neg ? '−' : ''}$${whole}.${digits}`;
+}
+
+function lockPhrase(side, entry) {
+  const word = sideWord(side).toUpperCase();
+  const px = fmtCents(entry);
+  return word ? `LOCK ${word} @ ${px}` : `LOCK @ ${px}`;
+}
+
+function stakeOf(pos) {
+  if (Number.isFinite(pos.cost)) return pos.cost;
+  if (Number.isFinite(pos.entry) && Number.isFinite(pos.shares)) return pos.entry * pos.shares;
+  return NaN;
+}
+
+function latestClosed(bot) {
+  const trades = latest?.recent_trades;
+  if (!bot || !Array.isArray(trades)) return null;
+  let best = null;
+  let bestMs = null;
+  for (const trade of trades) {
+    if (!trade || trade.source !== bot.source) continue;
+    const ms = Date.parse(trade.closed_at);
+    if (!best) {
+      best = trade;
+      bestMs = Number.isFinite(ms) ? ms : null;
+      continue;
+    }
+    if (!Number.isFinite(ms)) continue;
+    if (bestMs == null || ms >= bestMs) {
+      best = trade;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
+
+function setText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
 function metaFor(bot) {
   return BOTS[bot.source] || { id: 'generic', color: '#d5dbe6', patrol: '8s', delay: '-1s' };
 }
@@ -746,10 +816,7 @@ function buildLane(bot) {
         h('div', { class: 'aura', 'aria-hidden': 'true' }),
         h('div', { class: 'arrow', 'aria-hidden': 'true' }),
         sprite,
-        h('div', { class: 'hold-readout' },
-          h('div', { class: 'hr-side' }),
-          h('div', { class: 'hr-px' }),
-          h('div', { class: 'hr-pnl' })),
+        h('div', { class: 'hold-readout' }, h('span', { class: 'hr-lock' })),
         h('div', { class: 'float-pnl' }))),
     h('div', { class: 'lane-meta' },
       h('span', { class: 'lane-status' }),
@@ -767,25 +834,36 @@ function buildLane(bot) {
 function updateLane(lane, bot, visual) {
   lane.querySelector('.lane-name').textContent = bot.bot_name || metaFor(bot).id;
   lane.querySelector('.lane-market').textContent = `${assetOf(bot)} · ${bot.timeframe || ''}`.trim();
-  lane.querySelector('.lane-status').textContent = visual.label;
+  const pos = visual.pos;
+  const lockText = pos ? lockPhrase(pos.side, pos.entry) : '';
+  const status = lane.querySelector('.lane-status');
+  status.textContent = lockText || visual.label;
+  status.classList.toggle('is-lock', !!lockText);
+  const detail = pos
+    ? `${lockText} · bid ${fmtCents(pos.bid)} · stake ${money(stakeOf(pos))} · unrealized ${money(pos.pnl, true)}`
+    : '';
+  if (detail) status.title = detail;
+  else status.removeAttribute('title');
   setAttr(lane, 'data-mode', visual.mode);
   setAttr(lane, 'data-side', visual.side || 'none');
   setAttr(lane, 'data-pnl', visual.mode === 'holding' ? visual.pnlState : 'flat');
-  const pos = visual.pos;
-  const sideEl = lane.querySelector('.hr-side');
-  const pxEl = lane.querySelector('.hr-px');
-  const pnlEl = lane.querySelector('.hr-pnl');
-  if (pos) {
-    sideEl.textContent = sideWord(pos.side).toUpperCase();
-    pxEl.textContent = `${pos.entry.toFixed(2)} → ${Number.isFinite(pos.bid) ? pos.bid.toFixed(2) : '—'}`;
-    pnlEl.textContent = money(pos.pnl, true);
-    pnlEl.className = `hr-pnl ${toneOf(pos.pnl)}`;
+  const readout = lane.querySelector('.hold-readout');
+  const lockEl = lane.querySelector('.hr-lock');
+  if (lockText) {
+    setText(lockEl, lockText);
+    readout.title = detail;
+  } else {
+    setText(lockEl, '');
+    readout.removeAttribute('title');
   }
   const badge = lane.querySelector('.float-pnl');
   badge.textContent = visual.cele ? money(visual.cele.pnl, true) : '';
   const leftEl = lane.querySelector('[data-left-for]');
   const left = leftEl ? leftEl.textContent : '';
-  lane.setAttribute('aria-label', `${bot.bot_name || 'Bot'}, ${assetOf(bot)} ${bot.timeframe || ''}, ${visual.label}, round timer ${left}`);
+  const aria = lockText
+    ? `${lockText}, bid ${fmtCents(pos.bid)}, stake ${money(stakeOf(pos))}, unrealized ${money(pos.pnl, true)}`
+    : visual.label;
+  lane.setAttribute('aria-label', `${bot.bot_name || 'Bot'}, ${assetOf(bot)} ${bot.timeframe || ''}, ${aria}, round timer ${left}`);
 }
 
 function buildCard(bot) {
@@ -799,6 +877,19 @@ function buildCard(bot) {
   const fair = slot('fairMark', 'i', 'fairbar-fair');
   const book = slot('bookMark', 'i', 'fairbar-book');
   const open = slot('open', 'div', 'open-row');
+  open.hidden = true;
+  open.append(
+    h('div', { class: 'lock-main' },
+      h('span', { class: 'k' }, 'Locked buy'),
+      slot('lockPx', 'b', 'lock-px')),
+    h('div', { class: 'lock-pnl-wrap' },
+      h('span', { class: 'k' }, 'Unrealized'),
+      slot('lockPnl', 'b', 'lock-pnl')),
+    slot('lockSub', 'p', 'lock-sub')
+  );
+  const last = slot('last', 'div', 'last-buy');
+  last.hidden = true;
+  last.append(h('span', null, 'Last buy:'), slot('lastPx', 'b', 'last-px'));
   const btn = h('button', {
     class: 'card',
     type: 'button',
@@ -810,6 +901,8 @@ function buildCard(bot) {
         slot('label', 'div', 'card-label'),
         h('span', { class: 'k' }, 'Round timer'),
         slot('left', 'div', 'count', { 'data-left-for': bot.source }))),
+    open,
+    last,
     slot('title', 'div', 'card-title'),
     h('div', { class: 'card-spot' },
       h('div', { class: 'spot-col' }, h('span', { class: 'k' }, 'Current price'), slot('spot', 'b')),
@@ -819,8 +912,7 @@ function buildCard(bot) {
       h('div', { class: 'prob-row' }, slot('fair', 'span'), slot('edge', 'span', 'edge')),
       h('div', { class: 'fairbar' }, h('div', { class: 'fairbar-track' }), fair, book),
       h('div', { class: 'book-row' }, slot('up', 'span'), slot('down', 'span'))),
-    h('div', { class: 'card-foot' }, slot('record', 'span', 'record'), slot('pnl', 'span', 'pnl-fig')),
-    open
+    h('div', { class: 'card-foot' }, slot('record', 'span', 'record'), slot('pnl', 'span', 'pnl-fig'))
   );
   btn.style.setProperty('--bot', meta.color);
   btn._refs = refs;
@@ -863,13 +955,56 @@ function updateCard(card, bot, visual) {
   const realized = Number(bot.realized_pnl_usd);
   refs.pnl.textContent = money(realized, true);
   refs.pnl.className = `pnl-fig ${toneOf(realized)}`;
-  if (visual.pos) {
-    const p = visual.pos;
-    refs.open.hidden = false;
-    refs.open.textContent = `Open ${sideWord(p.side)} · in ${num2(p.entry)} · bid ${num2(p.bid)} · ${money(p.pnl, true)}`;
-  } else refs.open.hidden = true;
+  paintLock(card, bot, visual);
   card.setAttribute('aria-pressed', focusSource === bot.source ? 'true' : 'false');
-  card.setAttribute('aria-label', `${bot.bot_name} details, ${visual.label}`);
+  card.setAttribute('aria-label', `${bot.bot_name} details, ${positionAria(bot, visual)}`);
+}
+
+function paintLock(card, bot, visual) {
+  const refs = card._refs;
+  const pos = visual.pos;
+  if (pos) {
+    refs.open.hidden = false;
+    const phrase = lockPhrase(pos.side, pos.entry);
+    setText(refs.lockPx, phrase);
+    const sideClass = pos.side === 'down' ? 'down' : pos.side === 'up' ? 'up' : '';
+    const pxClass = `lock-px ${sideClass}`.trim();
+    if (refs.lockPx.className !== pxClass) refs.lockPx.className = pxClass;
+    setText(refs.lockSub, `Bid ${fmtCents(pos.bid)} · Stake ${money(stakeOf(pos))}`);
+    setText(refs.lockPnl, money(pos.pnl, true));
+    const pnlClass = `lock-pnl ${toneOf(pos.pnl)}`.trim();
+    if (refs.lockPnl.className !== pnlClass) refs.lockPnl.className = pnlClass;
+    refs.open.title = `Locked buy ${fmtShareUsd(pos.entry)} · bid ${fmtShareUsd(pos.bid)} · stake ${money(stakeOf(pos))} · unrealized ${money(pos.pnl, true)}`;
+    refs.last.hidden = true;
+    return;
+  }
+  refs.open.hidden = true;
+  refs.open.removeAttribute('title');
+  const trade = latestClosed(bot);
+  const entry = trade ? Number(trade.entry_price) : NaN;
+  if (trade && Number.isFinite(entry)) {
+    refs.last.hidden = false;
+    const side = sideWord(sideKey(trade.side));
+    setText(refs.lastPx, side ? `${side} @ ${fmtCents(entry)}` : fmtCents(entry));
+    refs.last.title = `Last locked buy ${fmtShareUsd(entry)}`;
+  } else {
+    refs.last.hidden = true;
+    refs.last.removeAttribute('title');
+  }
+}
+
+function positionAria(bot, visual) {
+  const pos = visual.pos;
+  if (pos) {
+    return `${lockPhrase(pos.side, pos.entry)}, bid ${fmtCents(pos.bid)}, stake ${money(stakeOf(pos))}, unrealized ${money(pos.pnl, true)}`;
+  }
+  const trade = latestClosed(bot);
+  const entry = trade ? Number(trade.entry_price) : NaN;
+  if (trade && Number.isFinite(entry)) {
+    const side = sideWord(sideKey(trade.side));
+    return side ? `last buy ${side} at ${fmtCents(entry)}` : `last buy at ${fmtCents(entry)}`;
+  }
+  return visual.label;
 }
 
 function paintMarket(card, bot) {
@@ -988,13 +1123,10 @@ function paintCountdown() {
       paintMarket(card, bot);
       const label = card._refs.label;
       if (label.textContent !== visual.label) label.textContent = visual.label;
-      if (visual.pos) {
-        card._refs.open.hidden = false;
-        card._refs.open.textContent = `Open ${sideWord(visual.pos.side)} · in ${num2(visual.pos.entry)} · bid ${num2(visual.pos.bid)} · ${money(visual.pos.pnl, true)}`;
-      }
+      paintLock(card, bot, visual);
       const beat = card._refs.beat.textContent;
       const spot = card._refs.spot.textContent;
-      card.setAttribute('aria-label', `${bot.bot_name} details, ${visual.label}, round timer ${text}, current price ${spot}, price to beat ${beat}`);
+      card.setAttribute('aria-label', `${bot.bot_name} details, ${positionAria(bot, visual)}, round timer ${text}, current price ${spot}, price to beat ${beat}`);
     }
   }
 }
@@ -1021,7 +1153,7 @@ function renderTape() {
   track.append(seq(), seq());
   track.classList.add('is-run');
   const top = trades[0];
-  announce.textContent = `${top.bot_name || 'Bot'} closed ${top.side || ''} ${money(top.pnl_usd, true)}`;
+  announce.textContent = `${top.bot_name || 'Bot'} closed ${top.side || ''} buy ${fmtCents(top.entry_price)}, exit ${fmtShareUsd(top.exit_price)}, ${money(top.pnl_usd, true)}`;
 }
 
 function tradeChip(trade) {
@@ -1029,11 +1161,15 @@ function tradeChip(trade) {
   const klass = pnl > 0 ? 'win' : pnl < 0 ? 'loss' : '';
   return h('span', {
     class: `chip ${klass}`,
-    title: `${trade.shares ?? '—'} shares · cost ${money(trade.cost_usd)}`
+    title: `Locked buy ${fmtShareUsd(trade.entry_price)} · exit ${fmtShareUsd(trade.exit_price)} · ${trade.shares ?? '—'} shares · cost ${money(trade.cost_usd)}`
   },
     h('b', null, trade.bot_name || trade.source || 'Bot'),
     h('i', null, trade.side || ''),
-    h('span', null, `${num2(trade.entry_price)}→${num2(trade.exit_price)}`),
+    h('span', { class: 'tape-px' },
+      'Buy ',
+      h('b', null, fmtCents(trade.entry_price)),
+      ' · Exit ',
+      fmtShareUsd(trade.exit_price)),
     h('strong', null, money(pnl, true)),
     h('time', null, fmtEt(trade.closed_at)));
 }
