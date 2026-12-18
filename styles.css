@@ -100,7 +100,7 @@ h1, h2, p { margin: 0; }
   max-width: 100%;
 }
 .pill b { font-weight: 600; }
-.pill em { font-style: normal; color: var(--muted); }
+.pill em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pill i {
   width: 8px;
   height: 8px;

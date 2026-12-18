@@ -2,6 +2,11 @@
 
 const REMOTE_FEED = 'https://raw.githubusercontent.com/ZDMChetson/polymarket-bots-live-/live-data/state.json';
 const LOCAL_FEED = './data/state.json';
+const FEED_RELAYS = ['wss://relay.primal.net', 'wss://nos.lol'];
+const FEED_PUBKEY = '8fb3f323c0e7165f35d3b037e3d54b74a8f50964c6666a9b5dd417993a2fc025';
+const FEED_D_TAG = 'pm-paper-floor-live-state';
+const FEED_STALE_SEC = 20;
+const RELAY_RECONNECT_MS = 3000;
 const PM_EVENT = 'https://web.polymarket.us/gateway.events.v1.EventsService/GetEventBySlug';
 const PM_HISTORY = 'https://web.polymarket.us/gateway.asset_prices.v1.AssetPricesService/GetAssetPriceHistory';
 const PRODUCTS = ['BTC-USD', 'XRP-USD'];
@@ -241,6 +246,9 @@ let latest = null;
 let feedKind = null;
 let feedUrl = '';
 let feedDown = false;
+let lastAppliedEpoch = -Infinity;
+let lastRelayAt = 0;
+const relaySlots = new Map();
 let focusSource = null;
 let asset = 'BTC';
 let tapeSig = '';
@@ -478,7 +486,11 @@ function derive(bot, nowMs) {
 }
 
 function applyFeed(data, kind, url) {
+  if (!data || !Array.isArray(data.bots) || !data.ledger) return false;
   normalize(data);
+  const epoch = Number(data.updated_epoch);
+  if (!Number.isFinite(epoch) || epoch <= lastAppliedEpoch) return false;
+  lastAppliedEpoch = epoch;
   noteTrades(data);
   latest = data;
   feedKind = kind;
@@ -486,41 +498,133 @@ function applyFeed(data, kind, url) {
   feedDown = false;
   syncBaselines(data);
   const pill = $('pillFeed');
-  pill.title = url;
+  if (kind === 'live') pill.title = `Nostr ${url}`;
+  else if (kind === 'github') pill.title = `GitHub fallback ${url}`;
+  else pill.title = url;
   renderHud();
   renderBots();
   renderTape();
   renderLegend();
   updateFeedPill();
+  return true;
+}
+
+function relayIsFresh() {
+  return lastRelayAt > 0 && Date.now() - lastRelayAt < FEED_STALE_SEC * 1000;
+}
+
+function handleRelayMessage(raw, relayUrl) {
+  let frame;
+  try { frame = JSON.parse(raw); } catch { return; }
+  if (!Array.isArray(frame) || frame[0] !== 'EVENT' || !frame[2] || frame[2].pubkey !== FEED_PUBKEY) return;
+  let state;
+  try { state = JSON.parse(frame[2].content); } catch { return; }
+  if (!state || typeof state !== 'object' || !Array.isArray(state.bots) || !state.ledger) return;
+  lastRelayAt = Date.now();
+  applyFeed(state, 'live', relayUrl);
+}
+
+function scheduleFeedRelay(url) {
+  const slot = relaySlots.get(url);
+  if (!slot || slot.retry) return;
+  slot.retry = setTimeout(() => {
+    slot.retry = null;
+    connectFeedRelay(url);
+  }, RELAY_RECONNECT_MS);
+}
+
+function connectFeedRelay(url) {
+  let slot = relaySlots.get(url);
+  if (!slot) {
+    slot = { ws: null, retry: null };
+    relaySlots.set(url, slot);
+  }
+  const current = slot.ws;
+  if (current && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) return;
+  if (current && current.readyState === WebSocket.CLOSING) {
+    scheduleFeedRelay(url);
+    return;
+  }
+  if (slot.retry) {
+    clearTimeout(slot.retry);
+    slot.retry = null;
+  }
+  let socket;
+  try {
+    socket = new WebSocket(url);
+  } catch {
+    scheduleFeedRelay(url);
+    return;
+  }
+  slot.ws = socket;
+  socket.onopen = () => {
+    if (slot.ws !== socket) return;
+    try {
+      socket.send(JSON.stringify(['REQ', 'feed', {
+        kinds: [30078],
+        authors: [FEED_PUBKEY],
+        '#d': [FEED_D_TAG]
+      }]));
+    } catch { /* close handler reconnects */ }
+  };
+  socket.onmessage = (message) => {
+    if (slot.ws !== socket) return;
+    handleRelayMessage(message.data, url);
+  };
+  socket.onerror = () => {
+    try { socket.close(); } catch { /* already closing */ }
+    scheduleFeedRelay(url);
+  };
+  socket.onclose = () => {
+    if (slot.ws === socket) slot.ws = null;
+    scheduleFeedRelay(url);
+  };
+}
+
+function connectFeedRelays() {
+  for (const url of FEED_RELAYS) connectFeedRelay(url);
 }
 
 let feedBusy = false;
 async function pollFeed() {
   if (feedBusy) return;
+  const override = new URLSearchParams(location.search).get('feed');
+  // Relay events arrive about every 4s. Skip GitHub while one landed in the last 20s.
+  if (!override && relayIsFresh()) return;
   feedBusy = true;
   try {
-    const override = new URLSearchParams(location.search).get('feed');
     if (override) {
       const custom = await tryFetch(bust(override));
       if (custom) applyFeed(custom, 'custom', override);
       else {
         const local = await tryFetch(bust(LOCAL_FEED));
         if (local) applyFeed(local, 'snapshot', LOCAL_FEED);
-        else { feedDown = true; updateFeedPill(); }
+        else if (!latest) { feedDown = true; updateFeedPill(); }
       }
       return;
     }
     const remoteP = tryFetch(bust(REMOTE_FEED));
     const localP = tryFetch(bust(LOCAL_FEED));
     const local = await localP;
-    if (local && feedKind !== 'live' && feedKind !== 'custom') applyFeed(local, 'snapshot', LOCAL_FEED);
+    if (local) applyFeed(local, 'snapshot', LOCAL_FEED);
     const remote = await remoteP;
-    if (remote) applyFeed(remote, 'live', REMOTE_FEED);
+    if (remote) applyFeed(remote, 'github', REMOTE_FEED);
     else if (!local && !latest) { feedDown = true; updateFeedPill(); }
-    else if (!remote && feedKind === 'live' && local) applyFeed(local, 'snapshot', LOCAL_FEED);
   } finally {
     feedBusy = false;
   }
+}
+
+function setFeedEm(em, modeText, ageText) {
+  let mode = em.querySelector('.feed-mode');
+  let age = em.querySelector('.feed-age');
+  if (!mode || !age) {
+    mode = h('span', { class: 'feed-mode' });
+    age = h('span', { class: 'feed-age', 'aria-hidden': 'true' });
+    em.replaceChildren(mode, age);
+  }
+  if (mode.textContent !== modeText) mode.textContent = modeText;
+  if (age.textContent !== ageText) age.textContent = ageText;
 }
 
 function updateFeedPill() {
@@ -528,22 +632,25 @@ function updateFeedPill() {
   const em = pill.querySelector('em');
   if (!latest || feedKind == null) {
     pill.dataset.state = feedDown ? 'down' : 'connecting';
-    em.textContent = feedDown ? 'offline' : 'connecting';
+    setFeedEm(em, feedDown ? 'offline' : 'connecting', '');
     return;
   }
-  const age = Number.isFinite(Number(latest.updated_epoch))
-    ? Date.now() / 1000 - Number(latest.updated_epoch)
-    : 0;
+  const epoch = Number.isFinite(lastAppliedEpoch) ? lastAppliedEpoch : Number(latest.updated_epoch);
+  const age = Number.isFinite(epoch) ? Math.max(0, Date.now() / 1000 - epoch) : 0;
   const label = fmtAge(age);
+  const stale = age > FEED_STALE_SEC;
   if (feedKind === 'live') {
-    pill.dataset.state = age > 20 ? 'lag' : 'live';
-    em.textContent = age > 20 ? `lag ${label}` : `live · ${label}`;
+    pill.dataset.state = stale ? 'lag' : 'live';
+    setFeedEm(em, stale ? 'lag' : 'live', stale ? ` ${label}` : ` · ${label}`);
+  } else if (feedKind === 'github') {
+    pill.dataset.state = 'lag';
+    setFeedEm(em, stale ? 'lag' : 'github', stale ? ` ${label}` : ` · ${label}`);
   } else if (feedKind === 'custom') {
-    pill.dataset.state = 'live';
-    em.textContent = `custom · ${label}`;
+    pill.dataset.state = stale ? 'lag' : 'live';
+    setFeedEm(em, stale ? 'lag' : 'custom', stale ? ` ${label}` : ` · ${label}`);
   } else {
     pill.dataset.state = 'snapshot';
-    em.textContent = `snapshot · ${label}`;
+    setFeedEm(em, 'snapshot', ` · ${label}`);
   }
 }
 
@@ -1716,6 +1823,7 @@ function boot() {
   rollRounds();
   loadPmHistory();
   pollFeed();
+  if (!new URLSearchParams(location.search).get('feed')) connectFeedRelays();
   setInterval(pollFeed, 4000);
   setInterval(() => {
     rollRounds();
