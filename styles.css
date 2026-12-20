@@ -217,7 +217,7 @@ h1, h2, p { margin: 0; }
   padding: 6px 8px;
   text-align: left;
 }
-.seg button { min-width: 92px; }
+.seg button { min-width: 84px; }
 .seg button span, .mini b {
   display: block;
   font-family: var(--mono);
