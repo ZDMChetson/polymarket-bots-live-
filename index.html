@@ -6,22 +6,22 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#07080c">
   <title>Paper Floor · Live Polymarket Bots</title>
-  <meta name="description" content="Live action floor for Willy, Walker, Rosito, and Neo — paper-trading Polymarket BTC, SOL, and XRP up/down bots, with round clocks, Price to Beat, and CF Benchmarks prices from polymarket.us.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2307080c'/%3E%3Ccircle cx='10' cy='12' r='3' fill='%233ecbff'/%3E%3Ccircle cx='22' cy='12' r='3' fill='%23ffb020'/%3E%3Ccircle cx='10' cy='22' r='3' fill='%23ff4f9a'/%3E%3Ccircle cx='22' cy='22' r='3' fill='%23c6f54e'/%3E%3C/svg%3E">
+  <meta name="description" content="Live action floor for Julie, Willy, Walker, Rosito, and Neo — paper-trading Polymarket BTC, ETH, SOL, and XRP up/down bots, with round clocks, Price to Beat, and CF Benchmarks prices from polymarket.us.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2307080c'/%3E%3Ccircle cx='8' cy='11' r='2.6' fill='%238b7cff'/%3E%3Ccircle cx='16' cy='11' r='2.6' fill='%233ecbff'/%3E%3Ccircle cx='24' cy='11' r='2.6' fill='%23ffb020'/%3E%3Ccircle cx='12' cy='21' r='2.6' fill='%23ff4f9a'/%3E%3Ccircle cx='20' cy='21' r='2.6' fill='%23c6f54e'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://web.polymarket.us">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <div class="app">
     <header class="hud">
       <div class="brand">
-        <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <div>
           <h1>Paper Floor</h1>
-          <p>Willy · Walker · Rosito · Neo</p>
+          <p>Julie · Willy · Walker · Rosito · Neo</p>
         </div>
       </div>
       <div class="conns" aria-label="Live connections">
@@ -41,6 +41,7 @@
           <div class="toolbar">
             <div class="seg" role="group" aria-label="Chart asset">
               <button type="button" id="btnBTC" aria-pressed="true"><span>BTC</span><em>—</em></button>
+              <button type="button" id="btnETH" aria-pressed="false"><span>ETH</span><em>—</em></button>
               <button type="button" id="btnSOL" aria-pressed="false"><span>SOL</span><em>—</em></button>
               <button type="button" id="btnXRP" aria-pressed="false"><span>XRP</span><em>—</em></button>
             </div>
@@ -48,9 +49,9 @@
               <b id="quotePx">—</b>
               <span id="quoteMeta">Current price</span>
             </div>
-            <button type="button" class="mini" id="miniSwitch" aria-label="Show SOL">
+            <button type="button" class="mini" id="miniSwitch" aria-label="Show ETH">
               <canvas id="mini" width="112" height="42"></canvas>
-              <span><b id="miniLabel">SOL</b><i id="miniPx">—</i></span>
+              <span><b id="miniLabel">ETH</b><i id="miniPx">—</i></span>
             </button>
           </div>
         </div>
@@ -97,10 +98,10 @@
     </section>
 
     <footer class="fineprint">
-      Paper trading only — nothing here sends orders. Round windows, Price to Beat, and current BTC/SOL/XRP prices stream from public polymarket.us data (CF Benchmarks BRTI, SOLUSD_RTI, and XRPUSD_RTI). Coinbase is only a fallback if that stream fails. Bot actions and the ledger are the published paper feed.
+      Paper trading only — nothing here sends orders. Round windows, Price to Beat, and current BTC/ETH/SOL/XRP prices stream from public polymarket.us data (CF Benchmarks BRTI, ETHUSD_RTI, SOLUSD_RTI, and XRPUSD_RTI). Coinbase is only a fallback if that stream fails. Bot actions and the ledger are the published paper feed.
     </footer>
   </div>
   <noscript><p class="noscript">This floor needs JavaScript to read polymarket.us prices and the bot ledger.</p></noscript>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

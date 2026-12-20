@@ -9,24 +9,31 @@ const FEED_STALE_SEC = 20;
 const RELAY_RECONNECT_MS = 3000;
 const PM_EVENT = 'https://web.polymarket.us/gateway.events.v1.EventsService/GetEventBySlug';
 const PM_HISTORY = 'https://web.polymarket.us/gateway.asset_prices.v1.AssetPricesService/GetAssetPriceHistory';
-const PRODUCTS = ['BTC-USD', 'SOL-USD', 'XRP-USD'];
-const ASSETS = ['BTC', 'SOL', 'XRP'];
-const PM_ASSETS = ['crypto:btc', 'crypto:sol', 'crypto:xrp'];
-const ORDER = ['pm-btc-5m', 'pm-sol-5m', 'pm-xrp-5m', 'pm-xrp-15m'];
+const PRODUCTS = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD'];
+const ASSETS = ['BTC', 'ETH', 'SOL', 'XRP'];
+const PM_ASSETS = ['crypto:btc', 'crypto:eth', 'crypto:sol', 'crypto:xrp'];
+const ORDER = ['pm-btc-15m', 'pm-eth-15m', 'pm-sol-5m', 'pm-xrp-5m', 'pm-xrp-15m'];
 const ROUND_SPECS = {
-  'pm-btc-5m': { asset: 'BTC', interval: 300, prefix: 'btc-updown-5m' },
+  'pm-btc-15m': { asset: 'BTC', interval: 900, prefix: 'btc-updown-15m' },
+  'pm-eth-15m': { asset: 'ETH', interval: 900, prefix: 'eth-updown-15m' },
   'pm-sol-5m': { asset: 'SOL', interval: 300, prefix: 'sol-updown-5m' },
   'pm-xrp-5m': { asset: 'XRP', interval: 300, prefix: 'xrp-updown-5m' },
   'pm-xrp-15m': { asset: 'XRP', interval: 900, prefix: 'xrp-updown-15m' }
 };
 const BOTS = {
-  'pm-btc-5m': { id: 'willy', color: '#3ecbff', patrol: '6.4s', delay: '-1.2s' },
-  'pm-sol-5m': { id: 'walker', color: '#ffb020', patrol: '9.2s', delay: '-4.4s' },
-  'pm-xrp-5m': { id: 'rosito', color: '#ff4f9a', patrol: '7.1s', delay: '-2.6s' },
-  'pm-xrp-15m': { id: 'neo', color: '#c6f54e', patrol: '8.3s', delay: '-5.5s' }
+  'pm-btc-15m': { id: 'julie', name: 'Julie', color: '#8b7cff', patrol: '5.6s', delay: '-0.8s', strategy: 'Scalper', blurb: '42¢–66¢ entries, +14¢ take-profit pop / trailing profit lock, no early stop-loss' },
+  'pm-eth-15m': { id: 'willy', name: 'Willy', color: '#3ecbff', patrol: '6.4s', delay: '-1.2s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' },
+  'pm-sol-5m': { id: 'walker', name: 'Walker', color: '#ffb020', patrol: '9.2s', delay: '-4.4s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' },
+  'pm-xrp-5m': { id: 'rosito', name: 'Rosito', color: '#ff4f9a', patrol: '7.1s', delay: '-2.6s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' },
+  'pm-xrp-15m': { id: 'neo', name: 'Neo', color: '#c6f54e', patrol: '8.3s', delay: '-5.5s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' }
+};
+const HISTORICAL_SOURCES = {
+  'pm-btc-5m': { name: 'Willy', market: 'BTC 5m' },
+  'pm-btc-15m': { name: 'Walker', market: 'BTC 15m' }
 };
 const ASSET_INFO = {
   BTC: { name: 'Bitcoin', product: 'BTC-USD', index: 'BRTI', digits: 2, line: '#f3efe4', glow: 'rgba(243,239,228,0.22)', fill: 'rgba(255,176,32,0.22)', stroke: 'rgba(255,176,32,0.35)' },
+  ETH: { name: 'Ethereum', product: 'ETH-USD', index: 'ETHUSD_RTI', digits: 2, line: '#9db4ff', glow: 'rgba(157,180,255,0.25)', fill: 'rgba(98,126,234,0.26)', stroke: 'rgba(98,126,234,0.4)' },
   SOL: { name: 'Solana', product: 'SOL-USD', index: 'SOLUSD_RTI', digits: 4, line: '#c4b5fd', glow: 'rgba(196,181,253,0.25)', fill: 'rgba(153,69,255,0.24)', stroke: 'rgba(153,69,255,0.38)' },
   XRP: { name: 'XRP', product: 'XRP-USD', index: 'XRPUSD_RTI', digits: 5, line: '#7af0e0', glow: 'rgba(122,240,224,0.25)', fill: 'rgba(122,240,224,0.28)', stroke: 'rgba(122,240,224,0.35)' }
 };
@@ -89,6 +96,7 @@ function nextAsset(name) {
 
 function assetFromProduct(product) {
   const p = String(product || '');
+  if (p.startsWith('ETH')) return 'ETH';
   if (p.startsWith('SOL')) return 'SOL';
   if (p.startsWith('XRP')) return 'XRP';
   return 'BTC';
@@ -212,6 +220,7 @@ function latestClosed(bot) {
   let bestMs = null;
   for (const trade of trades) {
     if (!trade || trade.source !== bot.source) continue;
+    if (trade.bot_name && bot.bot_name && trade.bot_name !== bot.bot_name) continue;
     const ms = Date.parse(trade.closed_at);
     if (!best) {
       best = trade;
@@ -232,7 +241,7 @@ function setText(node, text) {
 }
 
 function metaFor(bot) {
-  return BOTS[bot.source] || { id: 'generic', color: '#d5dbe6', patrol: '8s', delay: '-1s' };
+  return BOTS[bot && bot.source] || { id: 'generic', name: (bot && bot.bot_name) || 'Bot', color: '#d5dbe6', patrol: '8s', delay: '-1s', strategy: '', blurb: '' };
 }
 
 function assetOf(bot) {
@@ -240,7 +249,49 @@ function assetOf(bot) {
   if (fromField) return fromField;
   const spec = bot && ROUND_SPECS[bot.source];
   if (spec) return spec.asset;
+  const historical = bot && HISTORICAL_SOURCES[bot.source];
+  if (historical && historical.market) return historical.market.split(' ')[0];
   return 'BTC';
+}
+
+function timeframeOf(bot) {
+  if (bot && bot.timeframe) return String(bot.timeframe);
+  const spec = bot && ROUND_SPECS[bot.source];
+  if (spec) return spec.interval === 900 ? '15m' : '5m';
+  const historical = bot && HISTORICAL_SOURCES[bot.source];
+  if (historical && historical.market) return historical.market.split(' ')[1] || '';
+  return '';
+}
+
+function marketLabel(bot) {
+  return `${assetOf(bot)} ${timeframeOf(bot)}`.trim();
+}
+
+function strategyOf(bot) {
+  return metaFor(bot).strategy || '';
+}
+
+function strategyTitle(bot) {
+  const meta = metaFor(bot);
+  if (!meta.strategy) return '';
+  return meta.blurb ? `${meta.strategy}: ${meta.blurb}` : meta.strategy;
+}
+
+function placeholderBot(source) {
+  const meta = BOTS[source] || {};
+  const spec = ROUND_SPECS[source] || {};
+  return {
+    source,
+    bot_name: meta.name || 'Bot',
+    asset: spec.asset || 'BTC',
+    timeframe: spec.interval === 900 ? '15m' : '5m',
+    running: false,
+    last_action: 'scanning',
+    closed_trades: 0,
+    wins: 0,
+    realized_pnl_usd: 0,
+    open_position: null
+  };
 }
 
 function productOf(assetName) {
@@ -283,6 +334,16 @@ function epochSec(value) {
 }
 
 const SPRITES = {
+  julie: `<svg viewBox="0 0 80 80" aria-hidden="true">
+    <path d="M24 30 40 12 56 30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M58 22h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <circle class="tip" cx="70" cy="22" r="2.6" fill="currentColor"/>
+    <rect x="18" y="28" width="44" height="28" rx="9" fill="#100e1c" stroke="currentColor" stroke-width="2.5"/>
+    <rect class="visor" x="26" y="38" width="28" height="7" rx="2" fill="currentColor"/>
+    <path d="M28 64h24" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="32" cy="64" r="4.2" fill="#100e1c" stroke="currentColor" stroke-width="2"/>
+    <circle cx="48" cy="64" r="4.2" fill="#100e1c" stroke="currentColor" stroke-width="2"/>
+  </svg>`,
   willy: `<svg viewBox="0 0 80 80" aria-hidden="true">
     <g class="flames">
       <path d="M30 64c0 6 4 8 3 12-2-4-6-4-3-12z" fill="#ffb020"/>
@@ -363,13 +424,13 @@ const cardNodes = new Map();
 const statNodes = {};
 const lastCross = new Map();
 
-const minuteSeries = { 'BTC-USD': [], 'SOL-USD': [], 'XRP-USD': [] };
-const liveTail = { 'BTC-USD': [], 'SOL-USD': [], 'XRP-USD': [] };
-const pmSeries = { BTC: [], SOL: [], XRP: [] };
-const pmLastSec = { BTC: 0, SOL: 0, XRP: 0 };
-const lastPrice = { 'BTC-USD': null, 'SOL-USD': null, 'XRP-USD': null };
-const prevDir = { 'BTC-USD': 0, 'SOL-USD': 0, 'XRP-USD': 0 };
-const priceOrigin = { 'BTC-USD': '', 'SOL-USD': '', 'XRP-USD': '' };
+const minuteSeries = { 'BTC-USD': [], 'ETH-USD': [], 'SOL-USD': [], 'XRP-USD': [] };
+const liveTail = { 'BTC-USD': [], 'ETH-USD': [], 'SOL-USD': [], 'XRP-USD': [] };
+const pmSeries = { BTC: [], ETH: [], SOL: [], XRP: [] };
+const pmLastSec = { BTC: 0, ETH: 0, SOL: 0, XRP: 0 };
+const lastPrice = { 'BTC-USD': null, 'ETH-USD': null, 'SOL-USD': null, 'XRP-USD': null };
+const prevDir = { 'BTC-USD': 0, 'ETH-USD': 0, 'SOL-USD': 0, 'XRP-USD': 0 };
+const priceOrigin = { 'BTC-USD': '', 'ETH-USD': '', 'SOL-USD': '', 'XRP-USD': '' };
 const rounds = new Map();
 let priceSource = 'connecting';
 let pmPriceFails = 0;
@@ -469,7 +530,7 @@ function liveLeft(bot) {
 }
 
 // Round clock, Price to Beat, and the index print come from polymarket.us.
-// A cached state.json must not overwrite them for the four live windows.
+// A cached state.json must not overwrite them for the five live windows.
 function alignedRound(bot) {
   const spec = ROUND_SPECS[bot.source];
   if (!spec) return null;
@@ -523,12 +584,12 @@ function indexFor(assetName) {
 }
 
 function orderedBots() {
-  const bots = latest?.bots || [];
-  return [...bots].sort((a, b) => {
-    const ia = ORDER.indexOf(a.source);
-    const ib = ORDER.indexOf(b.source);
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-  });
+  if (!latest) return [];
+  const bySource = new Map();
+  for (const bot of latest.bots || []) {
+    if (bot && bot.source && ORDER.includes(bot.source)) bySource.set(bot.source, bot);
+  }
+  return ORDER.map((source) => bySource.get(source) || placeholderBot(source));
 }
 
 function positionOf(bot) {
@@ -839,7 +900,8 @@ function buildLane(bot) {
   },
     h('div', { class: 'lane-id' },
       h('span', { class: 'lane-name' }),
-      h('span', { class: 'lane-market' })),
+      h('span', { class: 'lane-market' }),
+      h('span', { class: 'lane-strategy' })),
     h('div', { class: 'track' },
       h('div', { class: 'reticle', 'aria-hidden': 'true' }),
       h('div', { class: 'actor' },
@@ -864,8 +926,14 @@ function buildLane(bot) {
 }
 
 function updateLane(lane, bot, visual) {
-  lane.querySelector('.lane-name').textContent = bot.bot_name || metaFor(bot).id;
-  lane.querySelector('.lane-market').textContent = `${assetOf(bot)} · ${bot.timeframe || ''}`.trim();
+  lane.querySelector('.lane-name').textContent = bot.bot_name || metaFor(bot).name || metaFor(bot).id;
+  lane.querySelector('.lane-market').textContent = marketLabel(bot);
+  const strategyEl = lane.querySelector('.lane-strategy');
+  const strategy = strategyOf(bot);
+  strategyEl.textContent = strategy;
+  strategyEl.hidden = !strategy;
+  if (strategy) strategyEl.title = strategyTitle(bot);
+  else strategyEl.removeAttribute('title');
   const pos = visual.pos;
   const lockText = pos ? lockPhrase(pos.side, pos.entry) : '';
   const status = lane.querySelector('.lane-status');
@@ -895,7 +963,7 @@ function updateLane(lane, bot, visual) {
   const aria = lockText
     ? `${lockText}, bid ${fmtCents(pos.bid)}, stake ${money(stakeOf(pos))}, unrealized ${money(pos.pnl, true)}`
     : visual.label;
-  lane.setAttribute('aria-label', `${bot.bot_name || 'Bot'}, ${assetOf(bot)} ${bot.timeframe || ''}, ${aria}, round timer ${left}`);
+  lane.setAttribute('aria-label', `${bot.bot_name || 'Bot'}, ${marketLabel(bot)}${strategyOf(bot) ? `, ${strategyOf(bot)}` : ''}, ${aria}, round timer ${left}`);
 }
 
 function buildCard(bot) {
@@ -928,7 +996,7 @@ function buildCard(bot) {
     onclick: () => toggleFocus(bot.source)
   },
     h('div', { class: 'card-top' },
-      h('div', null, slot('name', 'div', 'card-name'), slot('tf', 'div', 'card-tf')),
+      h('div', null, slot('name', 'div', 'card-name'), slot('tf', 'div', 'card-tf'), slot('strategy', 'div', 'card-strategy')),
       h('div', { class: 'time-block' },
         slot('label', 'div', 'card-label'),
         h('span', { class: 'k' }, 'Round timer'),
@@ -953,9 +1021,13 @@ function buildCard(bot) {
 
 function updateCard(card, bot, visual) {
   const refs = card._refs;
-  const assetName = assetOf(bot);
-  refs.name.textContent = bot.bot_name || 'Bot';
-  refs.tf.textContent = `${assetName} ${bot.timeframe || ''}`.trim();
+  refs.name.textContent = bot.bot_name || metaFor(bot).name || 'Bot';
+  refs.tf.textContent = marketLabel(bot);
+  const strategy = strategyOf(bot);
+  refs.strategy.textContent = strategy;
+  refs.strategy.hidden = !strategy;
+  if (strategy) refs.strategy.title = strategyTitle(bot);
+  else refs.strategy.removeAttribute('title');
   refs.label.textContent = visual.label;
   paintMarket(card, bot);
   const fair = unitProb(bot.fair_p_up);
@@ -1188,11 +1260,30 @@ function renderTape() {
   announce.textContent = `${tradeBotLabel(top)} closed ${top.side || ''} buy ${fmtCents(top.entry_price)}, exit ${fmtShareUsd(top.exit_price)}, ${money(top.pnl_usd, true)}`;
 }
 
+function tradeMarketLabel(trade) {
+  if (!trade) return '';
+  if (trade.source === 'pm-btc-5m') return 'BTC 5m';
+  const spec = ROUND_SPECS[trade.source];
+  if (spec) return `${spec.asset} ${spec.interval === 900 ? '15m' : '5m'}`;
+  const asset = knownAsset(trade.asset);
+  if (asset && trade.timeframe) return `${asset} ${trade.timeframe}`;
+  if (asset) return asset;
+  return '';
+}
+
 function tradeBotLabel(trade) {
   if (!trade) return 'Bot';
-  if (trade.source === 'pm-btc-15m') return 'Walker · BTC 15m';
-  if (trade.bot_name && trade.bot_name !== trade.source) return trade.bot_name;
-  return trade.bot_name || trade.source || 'Bot';
+  const live = BOTS[trade.source];
+  const historical = HISTORICAL_SOURCES[trade.source];
+  let name = '';
+  if (trade.bot_name && trade.bot_name !== trade.source) name = trade.bot_name;
+  else if (trade.source === 'pm-btc-5m') name = 'Willy';
+  else if (trade.source === 'pm-btc-15m' && trade.bot_name === 'Walker') name = 'Walker';
+  else if (live && live.name) name = live.name;
+  else if (historical && historical.name) name = historical.name;
+  else name = trade.bot_name || trade.source || 'Bot';
+  const market = tradeMarketLabel(trade);
+  return market ? `${name} · ${market}` : name;
 }
 
 function tradeChip(trade) {
@@ -1251,7 +1342,7 @@ function renderLegend() {
     const dir = Number.isFinite(spot) ? (spot > beat ? 'above' : spot < beat ? 'below' : 'at') : '';
     const item = h('span', null,
       h('i'),
-      `${bot.bot_name || 'Bot'} ${bot.timeframe || ''} · Price to Beat ${fmtPx(asset, beat, digitsFor(bot))}${dir ? ` · Current ${dir}` : ''}`);
+      `${bot.bot_name || 'Bot'} ${marketLabel(bot)} · Price to Beat ${fmtPx(asset, beat, digitsFor(bot))}${dir ? ` · Current ${dir}` : ''}`);
     item.style.color = metaFor(bot).color;
     if (focusSource && focusSource !== bot.source) item.style.opacity = '0.45';
     root.append(item);
@@ -1285,7 +1376,7 @@ function renderOverlay() {
   for (const bot of bots) {
     const chip = root.querySelector(`[data-source="${bot.source}"]`);
     if (!chip) continue;
-    chip.querySelector('.ov-name').textContent = `${bot.bot_name || 'Bot'} ${bot.timeframe || ''}`.trim();
+    chip.querySelector('.ov-name').textContent = `${bot.bot_name || 'Bot'} ${marketLabel(bot)}`.trim();
     chip.querySelector('.ov-name').style.color = metaFor(bot).color;
     const beat = liveBeat(bot);
     chip.querySelector('.ov-beat').textContent = fmtPx(assetOf(bot), beat, digitsFor(bot));
@@ -1596,7 +1687,7 @@ function drawChart(canvas, product, box, full) {
   const overlayH = full && $('chartOverlay') ? $('chartOverlay').offsetHeight : 0;
   ctx.font = '11px IBM Plex Mono, ui-monospace, monospace';
   const sideSample = refs.reduce((widest, r) => {
-    const text = `${r.bot.bot_name || ''} ${r.bot.timeframe || ''} PTB`.trim();
+    const text = `${r.bot.bot_name || ''} ${marketLabel(r.bot)} PTB`.trim();
     return text.length > widest.length ? text : widest;
   }, '');
   const sideW = sideSample ? Math.ceil(ctx.measureText(sideSample).width) + 18 : 0;
@@ -1693,7 +1784,7 @@ function drawChart(canvas, product, box, full) {
       ctx.moveTo(plotL, y);
       ctx.lineTo(plotR, y);
       ctx.stroke();
-      labels.push({ y, text: `${r.bot.bot_name || ''} ${r.bot.timeframe || ''} PTB`.trim(), color: r.color, dim });
+      labels.push({ y, text: `${r.bot.bot_name || ''} ${marketLabel(r.bot)} PTB`.trim(), color: r.color, dim });
     }
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
@@ -1765,6 +1856,7 @@ function assetKey(assetField) {
   const symbol = String(assetField && (assetField.symbol || (assetField.asset && assetField.asset.symbol)) || '').toLowerCase();
   if (symbol === 'xrp') return 'XRP';
   if (symbol === 'sol') return 'SOL';
+  if (symbol === 'eth') return 'ETH';
   if (symbol === 'btc') return 'BTC';
   return null;
 }
