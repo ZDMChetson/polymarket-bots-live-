@@ -1,20 +1,21 @@
 # Paper Floor
 
-Live action view of four Polymarket **paper-trading** bots, hosted as a static site.
+Live action view of five Polymarket **paper-trading** bots, hosted as a static site.
 
-| Bot | Source | Market |
-| --- | --- | --- |
-| Willy | `pm-btc-5m` | BTC 5-minute Up/Down |
-| Walker | `pm-sol-5m` | SOL 5-minute Up/Down |
-| Rosito | `pm-xrp-5m` | XRP 5-minute Up/Down |
-| Neo | `pm-xrp-15m` | XRP 15-minute Up/Down |
+| Bot | Source | Market | Strategy |
+| --- | --- | --- | --- |
+| Julie | `pm-btc-15m` | BTC 15-minute Up/Down | Scalper: 42¢–66¢ entries, +14¢ take-profit pop / trailing profit lock, no early stop-loss |
+| Willy | `pm-eth-15m` | ETH 15-minute Up/Down | Two-Tier Hold-to-Expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock |
+| Walker | `pm-sol-5m` | SOL 5-minute Up/Down | Two-Tier Hold-to-Expiry |
+| Rosito | `pm-xrp-5m` | XRP 5-minute Up/Down | Two-Tier Hold-to-Expiry |
+| Neo | `pm-xrp-15m` | XRP 15-minute Up/Down | Two-Tier Hold-to-Expiry |
 
 The page reads bot state from a live Nostr feed and falls back to `state.json` when that stream is quiet. In the browser it also reads public `polymarket.us` market data, with no login:
 
-- **Round clock and Price to Beat** from `GetEventBySlug`, using the current UTC 5-minute or 15-minute window (`btc-updown-5m`, `sol-updown-5m`, `xrp-updown-5m`, `xrp-updown-15m`). The countdown is `windowEnd − now` and rolls to the next slug as soon as the boundary crosses.
-- **Current price and the living chart** from `GetAssetPriceHistory` (1-second CF Benchmarks BRTI, SOLUSD_RTI, and XRPUSD_RTI). The chart loads the last 15 minutes, then appends new ticks about every 1.5 seconds.
+- **Round clock and Price to Beat** from `GetEventBySlug`, using the current UTC 5-minute or 15-minute window (`btc-updown-15m`, `eth-updown-15m`, `sol-updown-5m`, `xrp-updown-5m`, `xrp-updown-15m`). The countdown is `windowEnd − now` and rolls to the next slug as soon as the boundary crosses.
+- **Current price and the living chart** from `GetAssetPriceHistory` (1-second CF Benchmarks BRTI, ETHUSD_RTI, SOLUSD_RTI, and XRPUSD_RTI). The chart loads the last 15 minutes, then appends new ticks about every 1.5 seconds.
 
-Coinbase public market data is used only if those `polymarket.us` calls fail. A cached `state.json` does not overwrite the round timer, Price to Beat, or current coin price. BTC prices show 2 decimals, SOL prices show 4, and XRP prices show 5, matching `polymarket.us`. Historical `pm-btc-15m` closes still appear on the tape.
+Coinbase public market data is used only if those `polymarket.us` calls fail. A cached `state.json` does not overwrite the round timer, Price to Beat, or current coin price. BTC and ETH prices show 2 decimals, SOL prices show 4, and XRP prices show 5, matching `polymarket.us`. Historical `pm-btc-5m` and earlier Walker `pm-btc-15m` closes still appear on the tape.
 
 Nothing on this site sends orders.
 
