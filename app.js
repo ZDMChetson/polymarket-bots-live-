@@ -418,6 +418,23 @@ let tapeSig = '';
 const baselines = new Map();
 const celebrations = new Map();
 const seenTrades = new Set();
+const CELEBRATED_KEY = 'paperFloorCelebratedWins';
+function loadCelebrated() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CELEBRATED_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+const celebratedIds = loadCelebrated();
+function saveCelebrated() {
+  try {
+    localStorage.setItem(CELEBRATED_KEY, JSON.stringify([...celebratedIds].slice(-200)));
+  } catch {
+    /* storage unavailable: in-memory set still prevents repeats this session */
+  }
+}
 let seededTrades = false;
 const laneNodes = new Map();
 const cardNodes = new Map();
@@ -478,21 +495,26 @@ function normalize(data) {
   return data;
 }
 
-function noteTrades(data) {
+function noteTrades(data, kind) {
   const now = Date.now();
   const trades = Array.isArray(data.recent_trades) ? data.recent_trades : [];
+  // The bundled ./data/state.json snapshot is never a source of win celebrations.
+  const celebratable = kind !== 'snapshot';
+  // Only wins that closed recently in real wall-clock time may celebrate.
   const feedMs = Number(data.updated_epoch) * 1000;
+  const feedFresh = Number.isFinite(feedMs) && Math.abs(now - feedMs) < 120000;
   for (const trade of trades) {
     if (!trade || trade.id == null || !trade.source) continue;
     const id = String(trade.id);
     const isNew = !seenTrades.has(id);
     seenTrades.add(id);
+    if (!seededTrades || !isNew || !celebratable || !feedFresh) continue;
     const closedMs = Date.parse(trade.closed_at);
-    const justClosed = Number.isFinite(closedMs) && Number.isFinite(feedMs)
-      && feedMs - closedMs >= 0
-      && feedMs - closedMs < 20000;
+    const justClosed = Number.isFinite(closedMs) && now - closedMs > -60000 && now - closedMs < 120000;
     const pnl = Number(trade.pnl_usd);
-    if (pnl > 0 && ((seededTrades && isNew) || (!seededTrades && justClosed))) {
+    if (pnl > 0 && justClosed && !celebratedIds.has(id)) {
+      celebratedIds.add(id);
+      saveCelebrated();
       celebrations.set(trade.source, { until: now + 12000, pnl, side: sideKey(trade.side) });
     }
   }
@@ -648,13 +670,17 @@ function derive(bot, nowMs) {
   };
 }
 
-function applyFeed(data, kind, url) {
+function applyFeed(data, kind, url, bundledSnapshot = false) {
   if (!data || !Array.isArray(data.bots) || !data.ledger) return false;
   normalize(data);
+  if (bundledSnapshot) {
+    const snapMs = Number(data.updated_epoch) * 1000;
+    if (!Number.isFinite(snapMs) || Date.now() - snapMs > 120000) return false;
+  }
   const epoch = Number(data.updated_epoch);
   if (!Number.isFinite(epoch) || epoch <= lastAppliedEpoch) return false;
   lastAppliedEpoch = epoch;
-  noteTrades(data);
+  noteTrades(data, kind);
   latest = data;
   feedKind = kind;
   feedUrl = url;
@@ -761,7 +787,7 @@ async function pollFeed() {
       if (custom) applyFeed(custom, 'custom', override);
       else {
         const local = await tryFetch(bust(LOCAL_FEED));
-        if (local) applyFeed(local, 'snapshot', LOCAL_FEED);
+        if (local) applyFeed(local, 'snapshot', LOCAL_FEED, true);
         else if (!latest) { feedDown = true; updateFeedPill(); }
       }
       return;
@@ -769,7 +795,7 @@ async function pollFeed() {
     const remoteP = tryFetch(bust(REMOTE_FEED));
     const localP = tryFetch(bust(LOCAL_FEED));
     const local = await localP;
-    if (local) applyFeed(local, 'snapshot', LOCAL_FEED);
+    if (local) applyFeed(local, 'snapshot', LOCAL_FEED, true);
     const remote = await remoteP;
     if (remote) applyFeed(remote, 'github', REMOTE_FEED);
     else if (!local && !latest) { feedDown = true; updateFeedPill(); }
