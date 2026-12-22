@@ -12,16 +12,20 @@ const PM_HISTORY = 'https://web.polymarket.us/gateway.asset_prices.v1.AssetPrice
 const PRODUCTS = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD'];
 const ASSETS = ['BTC', 'ETH', 'SOL', 'XRP'];
 const PM_ASSETS = ['crypto:btc', 'crypto:eth', 'crypto:sol', 'crypto:xrp'];
-const ORDER = ['pm-btc-15m', 'pm-eth-15m', 'pm-sol-5m', 'pm-xrp-5m', 'pm-xrp-15m'];
+const ORDER = ['pm-btc-5m', 'pm-btc-15m', 'pm-eth-5m', 'pm-eth-15m', 'pm-sol-5m', 'pm-xrp-5m', 'pm-xrp-15m'];
 const ROUND_SPECS = {
+  'pm-btc-5m': { asset: 'BTC', interval: 300, prefix: 'btc-updown-5m' },
   'pm-btc-15m': { asset: 'BTC', interval: 900, prefix: 'btc-updown-15m' },
+  'pm-eth-5m': { asset: 'ETH', interval: 300, prefix: 'eth-updown-5m' },
   'pm-eth-15m': { asset: 'ETH', interval: 900, prefix: 'eth-updown-15m' },
   'pm-sol-5m': { asset: 'SOL', interval: 300, prefix: 'sol-updown-5m' },
   'pm-xrp-5m': { asset: 'XRP', interval: 300, prefix: 'xrp-updown-5m' },
   'pm-xrp-15m': { asset: 'XRP', interval: 900, prefix: 'xrp-updown-15m' }
 };
 const BOTS = {
+  'pm-btc-5m': { id: 'jackson', name: 'Jackson', color: '#ff7a3c', patrol: '6.0s', delay: '-0.4s', strategy: 'Multi-Indicator', blurb: 'Multi-Indicator + Whipsaw + Smart Reversal, 60¢–95¢ entries' },
   'pm-btc-15m': { id: 'julie', name: 'Julie', color: '#8b7cff', patrol: '5.6s', delay: '-0.8s', strategy: 'Scalper', blurb: '42¢–66¢ entries, +14¢ take-profit pop / trailing profit lock, no early stop-loss' },
+  'pm-eth-5m': { id: 'papa', name: 'Papa', color: '#60a5fa', patrol: '7.6s', delay: '-3.1s', strategy: 'Multi-Indicator', blurb: 'Multi-Indicator + Whipsaw + Smart Reversal, 60¢–95¢ entries' },
   'pm-eth-15m': { id: 'willy', name: 'Willy', color: '#3ecbff', patrol: '6.4s', delay: '-1.2s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' },
   'pm-sol-5m': { id: 'walker', name: 'Walker', color: '#ffb020', patrol: '9.2s', delay: '-4.4s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' },
   'pm-xrp-5m': { id: 'rosito', name: 'Rosito', color: '#ff4f9a', patrol: '7.1s', delay: '-2.6s', strategy: 'Two-Tier', blurb: 'Hold-to-expiry: 50¢–62¢ value band + 63¢–84¢ late high-conviction lock' },
@@ -334,6 +338,17 @@ function epochSec(value) {
 }
 
 const SPRITES = {
+  jackson: `<svg viewBox="0 0 80 80" aria-hidden="true">
+    <path d="M40 8v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <circle class="tip" cx="40" cy="7" r="2.8" fill="currentColor"/>
+    <rect x="18" y="18" width="44" height="30" rx="8" fill="#1a100c" stroke="currentColor" stroke-width="2.5"/>
+    <rect class="visor" x="26" y="28" width="28" height="8" rx="2" fill="currentColor"/>
+    <path d="M30 40h20" stroke="#1a100c" stroke-width="1.6" stroke-linecap="round"/>
+    <rect x="24" y="50" width="32" height="12" rx="3" fill="#1a100c" stroke="currentColor" stroke-width="2.2"/>
+    <path d="M28 68h24" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="32" cy="68" r="4" fill="#1a100c" stroke="currentColor" stroke-width="2"/>
+    <circle cx="48" cy="68" r="4" fill="#1a100c" stroke="currentColor" stroke-width="2"/>
+  </svg>`,
   julie: `<svg viewBox="0 0 80 80" aria-hidden="true">
     <path d="M24 30 40 12 56 30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M58 22h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
@@ -343,6 +358,15 @@ const SPRITES = {
     <path d="M28 64h24" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
     <circle cx="32" cy="64" r="4.2" fill="#100e1c" stroke="currentColor" stroke-width="2"/>
     <circle cx="48" cy="64" r="4.2" fill="#100e1c" stroke="currentColor" stroke-width="2"/>
+  </svg>`,
+  papa: `<svg viewBox="0 0 80 80" aria-hidden="true">
+    <polygon points="40,8 58,24 40,40 22,24" fill="#0b1220" stroke="currentColor" stroke-width="2.5"/>
+    <circle class="pupil" cx="40" cy="24" r="4.2" fill="currentColor"/>
+    <rect x="20" y="38" width="40" height="24" rx="10" fill="#0b1220" stroke="currentColor" stroke-width="2.5"/>
+    <rect class="visor" x="28" y="46" width="24" height="7" rx="2" fill="currentColor"/>
+    <path d="M26 68h10M44 68h10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="30" cy="68" r="3.6" fill="#0b1220" stroke="currentColor" stroke-width="2"/>
+    <circle cx="50" cy="68" r="3.6" fill="#0b1220" stroke="currentColor" stroke-width="2"/>
   </svg>`,
   willy: `<svg viewBox="0 0 80 80" aria-hidden="true">
     <g class="flames">
@@ -552,7 +576,7 @@ function liveLeft(bot) {
 }
 
 // Round clock, Price to Beat, and the index print come from polymarket.us.
-// A cached state.json must not overwrite them for the five live windows.
+// A cached state.json must not overwrite them for the seven live windows.
 function alignedRound(bot) {
   const spec = ROUND_SPECS[bot.source];
   if (!spec) return null;
@@ -1288,9 +1312,10 @@ function renderTape() {
 
 function tradeMarketLabel(trade) {
   if (!trade) return '';
-  if (trade.source === 'pm-btc-5m') return 'BTC 5m';
   const spec = ROUND_SPECS[trade.source];
   if (spec) return `${spec.asset} ${spec.interval === 900 ? '15m' : '5m'}`;
+  const historical = HISTORICAL_SOURCES[trade.source];
+  if (historical && historical.market) return historical.market;
   const asset = knownAsset(trade.asset);
   if (asset && trade.timeframe) return `${asset} ${trade.timeframe}`;
   if (asset) return asset;
@@ -1303,8 +1328,6 @@ function tradeBotLabel(trade) {
   const historical = HISTORICAL_SOURCES[trade.source];
   let name = '';
   if (trade.bot_name && trade.bot_name !== trade.source) name = trade.bot_name;
-  else if (trade.source === 'pm-btc-5m') name = 'Willy';
-  else if (trade.source === 'pm-btc-15m' && trade.bot_name === 'Walker') name = 'Walker';
   else if (live && live.name) name = live.name;
   else if (historical && historical.name) name = historical.name;
   else name = trade.bot_name || trade.source || 'Bot';
