@@ -48,7 +48,20 @@ The feed pill ticks from `updated_epoch`: `live · 4s` while the relay state is 
 
 Publish the live ledger on a branch named `live-data`, with the file at the branch root as `state.json` (not `data/state.json`). The snapshot in `data/state.json` keeps the floor readable before that branch exists.
 
-`data/state.json` follows the ledger / bots / recent_trades shape the page expects. Each bot may include `open_position`:
+`data/state.json` follows the ledger / bots / recent_trades shape the page expects. A top-level `win_rates` object, when present, supplies the live and paper win-rate box:
+
+```json
+{
+  "win_rates": {
+    "live": { "wins": 90, "losses": 25, "closed": 115, "win_rate_pct": 78.3 },
+    "paper": { "wins": 240, "losses": 39, "closed": 279, "win_rate_pct": 86.0 }
+  }
+}
+```
+
+A win is a closed trade with `pnl_usd > 0`. `win_rate_pct` may be null when `closed` is 0. Older snapshots without `win_rates` still render; the box shows a dash.
+
+Each bot may include `open_position`:
 
 ```json
 {
