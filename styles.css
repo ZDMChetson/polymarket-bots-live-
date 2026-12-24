@@ -55,7 +55,7 @@ h1, h2, p { margin: 0; }
 .hud { display: grid; gap: 12px; margin-bottom: 12px; }
 @media (min-width: 800px) {
   .hud { grid-template-columns: 1fr auto; align-items: center; }
-  .stats { grid-column: 1 / -1; }
+  .stats, .win-rates { grid-column: 1 / -1; }
 }
 .brand { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .brand h1 {
@@ -175,6 +175,75 @@ h1, h2, p { margin: 0; }
 }
 .up { color: var(--up) !important; }
 .down { color: var(--down) !important; }
+
+.win-rates {
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  background: rgba(12, 14, 20, 0.92);
+  border: 1px solid var(--line);
+}
+.win-rates-title {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.win-rates-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.win-rate-side {
+  min-width: 0;
+  padding: 8px 10px 9px;
+  border-radius: 8px;
+  background: #0a0c11;
+  border: 1px solid var(--line);
+}
+.win-rate-side[data-book="live"] {
+  border-color: color-mix(in srgb, var(--up) 38%, var(--line));
+  background: color-mix(in srgb, var(--up) 8%, #0a0c11);
+}
+.win-rate-side[data-book="paper"] {
+  border-color: color-mix(in srgb, var(--papa) 38%, var(--line));
+  background: color-mix(in srgb, var(--papa) 8%, #0a0c11);
+}
+.win-rate-side .k {
+  display: block;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.win-rate-side[data-book="live"] .k { color: var(--up); }
+.win-rate-side[data-book="paper"] .k { color: var(--papa); }
+.win-rate-side .v {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.win-rate-side .sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .stage {
   display: grid;
@@ -960,6 +1029,8 @@ h1, h2, p { margin: 0; }
   .app { width: min(1480px, calc(100% - 12px)); }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-equity .v { font-size: 26px; }
+  .win-rate-side .v { font-size: 20px; }
+  .win-rate-side .sub { font-size: 11px; }
   .quote b { font-size: 22px; }
   .cards { grid-template-columns: 1fr; }
   .seg button { min-width: 68px; padding: 6px 6px; }

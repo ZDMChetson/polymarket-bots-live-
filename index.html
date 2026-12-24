@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://web.polymarket.us">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <div class="app">
@@ -29,6 +29,21 @@
         <span class="pill" id="pillFeed" data-state="connecting" role="status"><i></i><b>Bot feed</b><em>connecting</em></span>
       </div>
       <div class="stats" id="stats"></div>
+      <section class="win-rates" id="winRates" aria-labelledby="win-rates-title">
+        <h2 id="win-rates-title" class="win-rates-title">Win rates</h2>
+        <div class="win-rates-pair">
+          <div class="win-rate-side" data-book="live">
+            <span class="k">Live</span>
+            <strong class="v" id="winLiveRate">—</strong>
+            <span class="sub" id="winLiveRec">—</span>
+          </div>
+          <div class="win-rate-side" data-book="paper">
+            <span class="k">Paper</span>
+            <strong class="v" id="winPaperRate">—</strong>
+            <span class="sub" id="winPaperRec">—</span>
+          </div>
+        </div>
+      </section>
     </header>
 
     <div class="stage">
@@ -102,6 +117,6 @@
     </footer>
   </div>
   <noscript><p class="noscript">This floor needs JavaScript to read polymarket.us prices and the bot ledger.</p></noscript>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

@@ -927,6 +927,30 @@ function renderHud() {
   const rate = closed > 0 ? (wins / closed) * 100 : null;
   statNodes.win.v.textContent = rate == null ? '—' : `${rate.toFixed(1)}%`;
   statNodes.win.s.textContent = Number.isFinite(wins) && Number.isFinite(closed) ? `${wins} / ${closed}` : '';
+  renderWinRates();
+}
+
+function winRateView(bucket) {
+  if (!bucket || typeof bucket !== 'object') return { rate: '—', rec: '—' };
+  const wins = Number(bucket.wins);
+  const closed = Number(bucket.closed);
+  let pct = bucket.win_rate_pct == null || bucket.win_rate_pct === '' ? NaN : Number(bucket.win_rate_pct);
+  if (!Number.isFinite(pct) && Number.isFinite(wins) && Number.isFinite(closed) && closed > 0) {
+    pct = (wins / closed) * 100;
+  }
+  const rate = Number.isFinite(pct) && Number.isFinite(closed) && closed > 0 ? `${pct.toFixed(1)}%` : '—';
+  const rec = Number.isFinite(wins) && Number.isFinite(closed) ? `${wins}W / ${closed}` : '—';
+  return { rate, rec };
+}
+
+function renderWinRates() {
+  const rates = latest && latest.win_rates && typeof latest.win_rates === 'object' ? latest.win_rates : null;
+  const live = winRateView(rates && rates.live);
+  const paper = winRateView(rates && rates.paper);
+  setText($('winLiveRate'), live.rate);
+  setText($('winLiveRec'), live.rec);
+  setText($('winPaperRate'), paper.rate);
+  setText($('winPaperRec'), paper.rec);
 }
 
 function buildLane(bot) {
